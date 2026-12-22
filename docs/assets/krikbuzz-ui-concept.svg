@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" role="img" aria-labelledby="ui-title ui-desc">
+  <title id="ui-title">Krikbuzz Live Planned UI Wireframe Concept</title>
+  <desc id="ui-desc">Conceptual wireframe of the planned responsive desktop match centre and mobile PWA interface. Uses the example ball payload from docs/06-websocket-and-realtime-design.md. Application UI is not yet implemented.</desc>
+  <defs>
+    <linearGradient id="canvasBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090f1a"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="barAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="1" y="1" width="958" height="388" rx="14" fill="url(#canvasBg)" stroke="#243247" stroke-width="2"/>
+
+  <!-- Concept Banner Top Bar -->
+  <text x="28" y="34" fill="#e2e8f0" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="0.4">PLANNED MATCH CENTRE &amp; PWA LAYOUT CONCEPT</text>
+  <rect x="652" y="17" width="280" height="24" rx="12" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="792" y="33" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600">WIREFRAME CONCEPT · NOT YET IMPLEMENTED</text>
+
+  <!-- DESKTOP FRAME -->
+  <g transform="translate(28, 56)">
+    <rect x="0" y="0" width="636" height="304" rx="10" fill="#0d1526" stroke="#334155" stroke-width="1.5"/>
+    <!-- Window Chrome -->
+    <rect x="0" y="0" width="636" height="30" rx="10" fill="#152036"/>
+    <rect x="0" y="20" width="636" height="10" fill="#152036"/>
+    <circle cx="16" cy="15" r="4" fill="#475569"/>
+    <circle cx="30" cy="15" r="4" fill="#475569"/>
+    <circle cx="44" cy="15" r="4" fill="#475569"/>
+    <text x="68" y="19" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">/matches/demo</text>
+    <!-- Live Pill -->
+    <rect x="550" y="6" width="74" height="18" rx="9" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
+    <circle cx="563" cy="15" r="3.2" fill="#34d399"/>
+    <text x="572" y="18.5" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="700">LIVE</text>
+
+    <!-- Sticky Scoreboard Header -->
+    <rect x="14" y="42" width="608" height="68" rx="8" fill="#111e33" stroke="#1e3a5f" stroke-width="1"/>
+    <rect x="14" y="42" width="4" height="68" rx="2" fill="url(#barAccent)"/>
+    <text x="30" y="65" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="600">IND XI vs AUS XI · Demo T10 · Cycle 1</text>
+    <text x="30" y="94" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="25" font-weight="700">18/0</text>
+    <text x="108" y="93" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600">(1.5 ov)</text>
+    <text x="196" y="93" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">CRR 9.82</text>
+
+    <!-- Batter / Bowler snapshot -->
+    <text x="330" y="66" fill="#cbd5e1" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5">Batting: V. Kohli* · R. Sharma</text>
+    <text x="330" y="83" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10">Bowling: M. Starc</text>
+    <!-- Recent balls strip (illustrative slots) -->
+    <g transform="translate(330, 91)">
+      <text x="0" y="10" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9">THIS OVER:</text>
+      <circle cx="68" cy="6.5" r="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+      <text x="68" y="9.5" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700">1</text>
+      <circle cx="88" cy="6.5" r="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+      <text x="88" y="9.5" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700">0</text>
+      <circle cx="108" cy="6.5" r="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+      <text x="108" y="9.5" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700">2</text>
+      <circle cx="128" cy="6.5" r="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+      <text x="128" y="9.5" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700">1</text>
+      <circle cx="148" cy="6.5" r="8" fill="#065f46" stroke="#34d399" stroke-width="1.2"/>
+      <text x="148" y="9.5" text-anchor="middle" fill="#a7f3d0" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700">4</text>
+    </g>
+
+    <!-- Left Column: Ball-by-Ball Feed -->
+    <rect x="14" y="122" width="356" height="168" rx="8" fill="#111b2d" stroke="#1e293b" stroke-width="1"/>
+    <text x="26" y="142" fill="#e2e8f0" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11" font-weight="700">Ball-by-Ball Feed</text>
+    <text x="356" y="142" text-anchor="end" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9">All · 4s/6s · W · Extras</text>
+
+    <!-- Ball row seq 11 -->
+    <rect x="24" y="152" width="336" height="58" rx="6" fill="#0f2524" stroke="#10b981" stroke-width="1"/>
+    <rect x="34" y="162" width="28" height="28" rx="6" fill="#10b981"/>
+    <text x="48" y="181" text-anchor="middle" fill="#062018" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="800">4</text>
+    <text x="72" y="171" fill="#f8fafc" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">1.5 · M. Starc to V. Kohli</text>
+    <text x="350" y="171" text-anchor="end" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9">seq 11</text>
+    <text x="72" y="188" fill="#cbd5e1" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Async AI commentary patches in after broadcast...</text>
+    <rect x="72" y="194" width="76" height="12" rx="6" fill="#1e293b"/>
+    <text x="110" y="203" text-anchor="middle" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="7.5">source: pending</text>
+
+    <!-- Placeholder older rows -->
+    <rect x="24" y="218" width="336" height="28" rx="6" fill="#172235"/>
+    <text x="36" y="236" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">seq 10 · 1.4 · 1 run · running score snapshot stored</text>
+    <rect x="24" y="252" width="336" height="28" rx="6" fill="#172235" opacity="0.7"/>
+    <text x="36" y="270" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Over Momentum Chart · Scorecard · Innings Summary (G2)</text>
+
+    <!-- Right Column: Interactive Tabbed Panel -->
+    <rect x="382" y="122" width="240" height="168" rx="8" fill="#111b2d" stroke="#1e293b" stroke-width="1"/>
+    <!-- Tabs -->
+    <text x="412" y="141" text-anchor="middle" fill="#34d399" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5" font-weight="700">Predict</text>
+    <line x1="392" y1="147" x2="432" y2="147" stroke="#10b981" stroke-width="2"/>
+    <text x="466" y="141" text-anchor="middle" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Chat</text>
+    <text x="518" y="141" text-anchor="middle" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Ask AI</text>
+    <text x="576" y="141" text-anchor="middle" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Board</text>
+
+    <!-- Over Prediction Card -->
+    <text x="396" y="166" fill="#cbd5e1" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10" font-weight="600">Predict Over 3 Runs</text>
+    <rect x="396" y="176" width="66" height="28" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+    <text x="429" y="194" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">0-5</text>
+    <rect x="469" y="176" width="66" height="28" rx="6" fill="#064e3b" stroke="#10b981" stroke-width="1.3"/>
+    <text x="502" y="194" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">6-10</text>
+    <rect x="542" y="176" width="66" height="28" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+    <text x="575" y="194" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">11+</text>
+    <text x="396" y="219" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="8.5">10 pts exact · 3 pts adjacent · locks on ball 1</text>
+
+    <!-- Ask the Match mini preview -->
+    <rect x="396" y="232" width="212" height="46" rx="6" fill="#172235" stroke="#243247" stroke-width="1"/>
+    <text x="406" y="248" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8.5" font-weight="700">ASK THE MATCH · SQL-GROUNDED</text>
+    <text x="406" y="264" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9">Answers from stored DB facts only</text>
+  </g>
+
+  <!-- MOBILE PWA FRAME -->
+  <g transform="translate(700, 56)">
+    <rect x="0" y="0" width="232" height="304" rx="22" fill="#0d1526" stroke="#334155" stroke-width="2"/>
+    <!-- Notch -->
+    <rect x="86" y="8" width="60" height="8" rx="4" fill="#1e293b"/>
+
+    <!-- Mobile App Header -->
+    <text x="16" y="38" fill="#f8fafc" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11" font-weight="800">Krikbuzz Live</text>
+    <rect x="166" y="26" width="50" height="16" rx="8" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
+    <text x="191" y="37" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8.5" font-weight="700">PWA</text>
+
+    <!-- Compact Score Card -->
+    <rect x="14" y="48" width="204" height="58" rx="8" fill="#111e33" stroke="#1e3a5f" stroke-width="1"/>
+    <text x="24" y="65" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9">IND XI vs AUS XI · Cycle 1</text>
+    <text x="24" y="92" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700">18/0</text>
+    <text x="90" y="91" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">1.5 ov</text>
+    <text x="208" y="91" text-anchor="end" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">CRR 9.82</text>
+
+    <!-- Offline-capable status bar -->
+    <rect x="14" y="114" width="204" height="24" rx="6" fill="#2b2110" stroke="#f59e0b" stroke-width="0.9"/>
+    <text x="116" y="129.5" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8">Offline cache via IndexedDB + SW</text>
+
+    <!-- Compact Wicket Push Card -->
+    <rect x="14" y="146" width="204" height="44" rx="8" fill="#172235" stroke="#243247" stroke-width="1"/>
+    <text x="24" y="164" fill="#e2e8f0" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5" font-weight="700">Web Push Wicket Alerts</text>
+    <text x="24" y="179" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="8.5">VAPID · RFC 8030 · Bonus B2</text>
+
+    <!-- Chat Moderation badge -->
+    <rect x="14" y="198" width="204" height="48" rx="8" fill="#172235" stroke="#243247" stroke-width="1"/>
+    <text x="24" y="216" fill="#e2e8f0" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5" font-weight="700">AI Chat Moderation</text>
+    <text x="24" y="232" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="8.5">5 msgs / 10s · HTTP 422 on abuse</text>
+
+    <!-- Bottom 5-tab mobile nav -->
+    <rect x="8" y="256" width="216" height="40" rx="14" fill="#152036" stroke="#243247" stroke-width="1"/>
+    <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="8.5" font-weight="600">
+      <text x="30" y="280" text-anchor="middle" fill="#34d399">Feed</text>
+      <text x="73" y="280" text-anchor="middle" fill="#94a3b8">Predict</text>
+      <text x="116" y="280" text-anchor="middle" fill="#94a3b8">Chat</text>
+      <text x="159" y="280" text-anchor="middle" fill="#94a3b8">Ask</text>
+      <text x="200" y="280" text-anchor="middle" fill="#94a3b8">Board</text>
+    </g>
+  </g>
+
+  <!-- Subtle bottom caption -->
+  <text x="28" y="378" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Illustrative values (18/0, 1.5 ov, seq 11) match the example WebSocket payload in docs/06-websocket-and-realtime-design.md. Tab layout matches docs/08-frontend-and-pwa-design.md.</text>
+</svg>

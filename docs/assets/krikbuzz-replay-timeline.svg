@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280" role="img" aria-labelledby="replay-title replay-desc">
+  <title id="replay-title">Gap-Free WebSocket Reconnect Replay Timeline</title>
+  <desc id="replay-desc">Shows a client receiving sequence 10, disconnecting while the server persists 11 to 14, reconnecting with since=10, replaying 11 to 14 in order, and resuming live delivery at 15 and 16 without gaps or duplicates.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="greenGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="958" height="278" rx="14"/>
+    </clipPath>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="1" y="1" width="958" height="278" rx="14" fill="url(#bg)" stroke="#243247" stroke-width="2"/>
+  <rect x="1" y="1" width="958" height="4" fill="url(#greenGlow)" opacity="0.9" clip-path="url(#cardClip)"/>
+
+  <!-- Header -->
+  <text x="32" y="38" fill="#f8fafc" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="0.4">GAP-FREE RECONNECT &amp; REPLAY TIMELINE</text>
+  <rect x="706" y="20" width="222" height="26" rx="13" fill="#0f2922" stroke="#10b981" stroke-width="1"/>
+  <circle cx="722" cy="33" r="4" fill="#34d399"/>
+  <text x="734" y="37" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">/ws?matchId=demo&amp;since=10</text>
+
+  <!-- Row Labels -->
+  <text x="32" y="96" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="0.8">POSTGRES</text>
+  <text x="32" y="112" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10">Source of truth</text>
+
+  <text x="32" y="190" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="0.8">FAN CLIENT</text>
+  <text x="32" y="206" fill="#64748b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10">lastSeenSeq = 10</text>
+
+  <!-- Horizontal timeline tracks -->
+  <line x1="145" y1="98" x2="925" y2="98" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+  <line x1="145" y1="194" x2="925" y2="194" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Disconnected window highlight -->
+  <rect x="234" y="148" width="268" height="80" rx="10" fill="#1c1417" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="5 4" opacity="0.95"/>
+  <text x="368" y="182" text-anchor="middle" fill="#fca5a5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">CLIENT OFFLINE / NETWORK DROP</text>
+  <text x="368" y="200" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Server persists deliveries atomically</text>
+
+  <!-- SERVER SEQUENCE NODES (10..16) -->
+  <rect x="155" y="79" width="54" height="38" rx="8" fill="#0f2922" stroke="#10b981" stroke-width="1.8"/>
+  <text x="182" y="103" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">10</text>
+
+  <rect x="240" y="79" width="54" height="38" rx="8" fill="#2b2110" stroke="#f59e0b" stroke-width="1.8"/>
+  <text x="267" y="103" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">11</text>
+
+  <rect x="308" y="79" width="54" height="38" rx="8" fill="#2b2110" stroke="#f59e0b" stroke-width="1.8"/>
+  <text x="335" y="103" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">12</text>
+
+  <rect x="376" y="79" width="54" height="38" rx="8" fill="#2b2110" stroke="#f59e0b" stroke-width="1.8"/>
+  <text x="403" y="103" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">13</text>
+
+  <rect x="444" y="79" width="54" height="38" rx="8" fill="#2b2110" stroke="#f59e0b" stroke-width="1.8"/>
+  <text x="471" y="103" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">14</text>
+
+  <rect x="768" y="79" width="54" height="38" rx="8" fill="#0f2922" stroke="#10b981" stroke-width="1.8"/>
+  <text x="795" y="103" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">15</text>
+
+  <rect x="844" y="79" width="54" height="38" rx="8" fill="#0f2922" stroke="#10b981" stroke-width="1.8"/>
+  <text x="871" y="103" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">16</text>
+
+  <!-- Server annotations -->
+  <text x="369" y="68" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="600">Missed deliveries stored in PostgreSQL (seq &gt; 10)</text>
+  <text x="833" y="68" text-anchor="middle" fill="#6ee7b7" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="600">Live broadcast</text>
+
+  <!-- Bracket from 11..14 over to Ordered Replay box -->
+  <path d="M 267 119 L 267 128 L 471 128 L 471 119" fill="none" stroke="#f59e0b" stroke-width="1.5" opacity="0.8"/>
+  <path d="M 471 128 L 642 128 L 642 142" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrowAmber)" opacity="0.85"/>
+  <text x="562" y="122" text-anchor="middle" fill="#fcd34d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="600">SELECT seq &gt; 10</text>
+
+  <!-- Reconnect arrow pill in the gap between Offline & Replay boxes -->
+  <line x1="506" y1="194" x2="546" y2="194" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+  <text x="527" y="182" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="700">since</text>
+  <text x="527" y="210" text-anchor="middle" fill="#fde68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="700">= 10</text>
+
+  <!-- Vertical delivery arrows -->
+  <line x1="182" y1="119" x2="182" y2="170" stroke="#34d399" stroke-width="1.6" stroke-dasharray="3 3" marker-end="url(#arrowGreen)"/>
+  <line x1="795" y1="119" x2="795" y2="170" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrowGreen)"/>
+  <line x1="871" y1="119" x2="871" y2="170" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrowGreen)"/>
+
+  <!-- Client Nodes -->
+  <rect x="155" y="175" width="54" height="38" rx="8" fill="#0f2922" stroke="#10b981" stroke-width="1.8"/>
+  <text x="182" y="199" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">10</text>
+
+  <!-- Reconnect Replay Box (11->12->13->14) -->
+  <rect x="552" y="148" width="186" height="80" rx="10" fill="#1e1b11" stroke="#f59e0b" stroke-width="1.4"/>
+  <text x="645" y="165" text-anchor="middle" fill="#fcd34d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700">ORDERED REPLAY</text>
+  <rect x="564" y="174" width="33" height="29" rx="6" fill="#3a2b10" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="580.5" y="193" text-anchor="middle" fill="#fef3c7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">11</text>
+  <rect x="607" y="174" width="33" height="29" rx="6" fill="#3a2b10" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="623.5" y="193" text-anchor="middle" fill="#fef3c7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">12</text>
+  <rect x="650" y="174" width="33" height="29" rx="6" fill="#3a2b10" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="666.5" y="193" text-anchor="middle" fill="#fef3c7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">13</text>
+  <rect x="693" y="174" width="33" height="29" rx="6" fill="#3a2b10" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="709.5" y="193" text-anchor="middle" fill="#fef3c7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">14</text>
+  <text x="645" y="219" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="9.5">Buffered live events drained next</text>
+
+  <!-- 15 & 16 resumed live -->
+  <rect x="768" y="175" width="54" height="38" rx="8" fill="#0f2922" stroke="#10b981" stroke-width="1.8"/>
+  <text x="795" y="199" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">15</text>
+
+  <rect x="844" y="175" width="54" height="38" rx="8" fill="#0f2922" stroke="#10b981" stroke-width="1.8"/>
+  <text x="871" y="199" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">16</text>
+
+  <!-- Transition arrows replay -> live -->
+  <line x1="740" y1="194" x2="764" y2="194" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+  <line x1="824" y1="194" x2="840" y2="194" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+  <!-- Footer Legend -->
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11" fill="#94a3b8">
+    <rect x="32" y="246" width="12" height="12" rx="3" fill="#0f2922" stroke="#10b981" stroke-width="1.5"/>
+    <text x="50" y="256">Live WebSocket delivery</text>
+    <rect x="210" y="246" width="12" height="12" rx="3" fill="#2b2110" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="228" y="256">Replayed from PostgreSQL (BUFFERING &#x2192; DRAINING &#x2192; LIVE)</text>
+    <text x="928" y="256" text-anchor="end" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">0 gaps · 0 duplicates · strict seq order</text>
+  </g>
+</svg>
