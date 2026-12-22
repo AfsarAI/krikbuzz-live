@@ -1,0 +1,145 @@
+# 12 — Development Roadmap
+
+| Metadata | Value |
+|---|---|
+| **Status** | Draft |
+| **Last reviewed** | 2026-12-22 |
+| **Source-of-truth tier** | Tier 4 (Execution Plan) aligned to Tier 2 Deadline (conservative cutoff **26 Dec 2026, 11:59 PM IST**) |
+| **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md), [13-project-directory-structure.md](13-project-directory-structure.md) |
+| **Open decisions** | Confirm deadline in portal (26 vs 27 Dec); approve architecture docs before Phase 1 starts |
+
+---
+
+## 1. Scheduling Principle: Early Vertical Slice + Scoring-Weight Priority
+
+Starting from **22 Dec 2026 evening (~8:30 PM IST)** to the conservative cutoff **26 Dec 2026, 11:59 PM IST**, roughly **4 days (~32–40 focused solo hours)** remain.
+
+Two non-negotiable schedule rules:
+1. **Deploy early (Phase 1/5), not on 26 Dec night!** Mandatory items only count when working on the **live public link**. Discovering an OCI firewall trap, CORS bug, or TLS issue 2 hours before submission is fatal.
+2. **Freeze new features by 26 Dec morning** — keep the last 8–12 hours for 50-client WS load testing, incognito verification, docs polish, and walkthrough rehearsal.
+3. **Commit incrementally across all 4 days** (evaluators inspect Git commit history for solo progress across the build window).
+
+```mermaid
+flowchart LR
+    D22["22 Dec Night<br/>Approve Docs · P1 · P2"] --> D23["23 Dec<br/>P3 Scoring · P4 Sim · P5 WS · Early Deploy"]
+    D23 --> D24["24 Dec<br/>P6 Predict · P7 Chat · P8 AI"]
+    D24 --> D25["25 Dec<br/>P9 Frontend · P10 PWA/Push/G2"]
+    D25 --> D26["26 Dec<br/>P11 QA/50-WS · P12 Submit & Walkthrough Prep"]
+```
+
+---
+
+## 2. Phase-by-Phase Execution Plan (12 Phases)
+
+### Phase 1 — Repository & Infrastructure Foundation
+- **Priority:** P0 (Blocker) | **Est.:** 2–3 hrs | **Target:** 22 Dec Night
+- **Objectives:** Initialize fresh Git repo (`main`), skeleton monorepo, `.gitignore`, `.env.example`, local Docker Compose (PostgreSQL 16 + optional Redis), FastAPI `GET /api/health` returning `{ "status": "ok" }`, minimal Vite React shell, **provision OCI VM + DuckDNS** early (async wait if A1 capacity retries needed!).
+- **Dependencies:** Owner approval of `docs/*` + OCI/LLM key setup.
+- **Expected Outputs:** Running local stack, `GET /api/health` = `200`, initial clean commit, cloud account provisioning kicked off.
+- **Acceptance Criteria:** Fresh clone boots PostgreSQL + FastAPI + Vite locally in < 2 min; zero secrets committed.
+- **Relevant Tests:** `T-API-01`.
+- **Risks:** OCI A1 "out of host capacity" → mitigate immediately by starting early and testing AMD Micro fallback.
+
+### Phase 2 — Database Schema & Authentication (10 pts)
+- **Priority:** P0 | **Est.:** 3 hrs | **Target:** 22 Dec Night / 23 Dec Morning
+- **Objectives:** SQLAlchemy 2.0 async models for all 10 tables, Alembic initial migration (`0001_initial_schema`), `seed_demo.py` (idempotent `demo` match + env-configured admin), `pwdlib[argon2]` hashing with semaphore, `PyJWT` (`HS256` pinned), `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `get_current_user` & `require_admin`.
+- **Dependencies:** Phase 1.
+- **Expected Outputs:** Versioned DB migration, working auth APIs, admin/fan RBAC dependencies.
+- **Acceptance Criteria:** Signup hardcodes `role="fan"`; login returns `{ token, user }`; invalid JWT returns `401`; non-admin fails `require_admin` with `403`.
+- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-05`.
+- **Risks:** Argon2 memory spike on 1 GB Micro VM → semaphore + tunable `memory_cost`.
+
+### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts)
+- **Priority:** P0 | **Est.:** 3 hrs | **Target:** 23 Dec Morning
+- **Objectives:** Pure Python `scoring/` package (legal vs illegal balls, `overs_display`, run rate, target/RRR, batting/bowling aggregates, over-run summation, prediction bucket helper), transactional `record_delivery()` using `SELECT ... FOR UPDATE` on `matches`, running totals (`cumulative_*`), `cycle_number` rollover logic, `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/scoreboard`, `GET /api/matches/:id/balls?since=<seq>`.
+- **Dependencies:** Phase 2.
+- **Expected Outputs:** Bulletproof scoring engine + REST read endpoints.
+- **Acceptance Criteria:** Wides/no-balls never increment `legal_balls`; byes/leg-byes increment `legal_balls` & team runs only; `cumulative_*` matches SQL `SUM/COUNT`; concurrent inserts produce strictly gap-free `seq`.
+- **Relevant Tests:** `T-SCORE-01` through `T-SCORE-06`.
+- **Risks:** Subtle cricket edge cases (run-out on non-striker, wide+wicket stumping, partial final over, loop rollover resetting score but NOT `seq`). Unit-test exhaustively before Phase 4!
+
+### Phase 4 — Demo Match Simulator & Admin Control
+- **Priority:** P0 | **Est.:** 2 hrs | **Target:** 23 Dec Midday
+- **Objectives:** Realistic T10 cricket delivery generator (weighted probabilities, wickets, extras, strike rotation, bowler changes, 2 innings + infinite loop), resilient background `asyncio` task with `pg_try_advisory_lock` leader safety, `POST /api/matches/:id/simulate` (admin-only; optional body defaulting to `"step"`).
+- **Dependencies:** Phase 3.
+- **Expected Outputs:** `demo` match automatically bowls ≥ 1 ball every 3s continuously and loops forever.
+- **Acceptance Criteria:** Transient DB error logs & retries without killing simulator; non-admin gets `403`; admin can step, pause, resume, adjust speed, or reset cycle.
+- **Relevant Tests:** `T-AUTH-05`, `T-SCORE-04`, `T-SCORE-05`.
+- **Risks:** Forgetting advisory lock if testing G1 2 instances → build lock in Phase 4 itself!
+
+### Phase 5 — WebSocket Hub, Replay & Early Live Deploy (20 pts — #1 Priority!)
+- **Priority:** P0 (Highest Scoring) | **Est.:** 4–5 hrs | **Target:** 23 Dec Afternoon/Evening
+- **Objectives:** `EventBroker` protocol (`InMemoryBroker` default), `WebSocketHub` implementing **subscribe-buffer-replay-drain**, per-connection bounded queue (`4008` slow-client eviction), heartbeats (`20s`), anonymous read allowed on `/ws?matchId=<id>&since=<seq>`, `POST`-commit broadcast from scoring/simulator. **Milestone: Deploy skeleton API + DB + Caddy + Cloudflare Pages right now!**
+- **Dependencies:** Phases 3 & 4.
+- **Expected Outputs:** Working public `https://` + `wss://` live link streaming `demo` balls with zero-gap replay.
+- **Acceptance Criteria:** Disconnect at `seq=10`, emit `11..14`, reconnect `since=10` while `15` fires mid-replay → exact `11..15`, zero gaps/dups; 50 local async clients < 1s.
+- **Relevant Tests:** `T-WS-01` through `T-WS-06`.
+- **Risks:** Caddy/OCI firewall blocking WSS or port 80/443 (check both OCI Security List and Ubuntu `iptables`!).
+
+### Phase 6 — Predictions & Live Leaderboard (15 pts)
+- **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Morning
+- **Objectives:** `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions/me`, `GET /api/matches/:id/leaderboard`, lock check under `matches` row lock, `UNIQUE(match_id, cycle_number, innings_number, over_number, user_id)` conflict mapping to `409`, automatic settlement inside over-end/innings-end TX (`10`/`3`/`0`), WS `prediction_scored` event.
+- **Dependencies:** Phases 3 & 5.
+- **Expected Outputs:** Race-proof predictions & deterministic leaderboard.
+- **Acceptance Criteria:** 5 concurrent identical requests → 1 × `201`, 4 × `409`; predicting after 1st wide of an over → `409`; boundary scores (`5`, `6`, `10`, `11`) exact.
+- **Relevant Tests:** `T-PRED-01` through `T-PRED-05`.
+- **Risks:** Over-number ambiguity (`0`-based vs `1`-based) — expose `open_prediction_over` clearly in API + UI.
+
+### Phase 7 — Fan Chat, Rate Limiting & Moderation (10 pts)
+- **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Midday
+- **Objectives:** `POST /api/matches/:id/chat`, `GET /api/matches/:id/chat`, sliding-window rate limiter (`5 / 10s` per user+match → `429` + `Retry-After`), Layer 1 deterministic profanity/slur filter + Layer 2 LLM moderation adapter (`HTTP 422` on abuse), persist approved only, WS `chat` broadcast.
+- **Dependencies:** Phases 2 & 5 (Layer 2 plugs into Phase 8 adapter seamlessly via interface).
+- **Expected Outputs:** Moderated, rate-limited realtime match chat.
+- **Acceptance Criteria:** 6th msg in 3s returns `429`; abusive text returns `422` and is never broadcast; normal banter returns `201`.
+- **Relevant Tests:** `T-CHAT-01` through `T-CHAT-04`.
+- **Risks:** False positives on cricket banter (*"bowler got slaughtered"*). Keep test suite of benign banter phrases!
+
+### Phase 8 — AI Layer: Commentary, Ask the Match & Guardrails (18 pts)
+- **Priority:** P0 | **Est.:** 4 hrs | **Target:** 24 Dec Afternoon/Evening
+- **Objectives:** `LLMProvider` adapter (`Groq` → `Gemini Flash-Lite` → `OpenRouter / CF AI` → `template_fallback`), circuit breaker + `ai_usage_logs` budget tracker + priority pool reservation, bounded `asyncio.Queue` commentary worker + `ai_commentary_cache` + `commentary` WS patch, 4-stage grounded `POST /api/matches/:id/ask` with Stage 4 numeric verifier & explicit refusal, **G2 `innings_summaries`**.
+- **Dependencies:** Phases 3, 5, 7.
+- **Expected Outputs:** Non-blocking commentary, hallucination-proof Q&A, G2 innings recaps.
+- **Acceptance Criteria:** Killing LLM key never slows ball WS delivery; mocked hallucinated score (`999/0`) gets caught & replaced; unsupported questions return `refused: true`.
+- **Relevant Tests:** `T-AI-01` through `T-AI-06`.
+- **Risks:** Free-tier RPD exhaustion during live test — verify priority reserve & caching!
+
+### Phase 9 — Frontend Integration & Responsive Accessible UI (Part of 15 pts)
+- **Priority:** P0 | **Est.:** 6–8 hrs | **Target:** 25 Dec Full Day
+- **Objectives:** Full React + Vite + TS + Tailwind UI (Match Centre, Live Dashboard, Commentary Feed, Scorecard, Over Momentum Chart, Predictions, Leaderboard, Chat, Ask AI, Login/Signup, Profile, Admin Console), TanStack Query + Zustand + `useMatchSocket` (dedupe, gap self-heal, backoff), loading/empty/error/reconnecting states, ARIA live regions, keyboard navigation, mobile bottom nav.
+- **Dependencies:** Phases 5–8.
+- **Expected Outputs:** Cohesive, fast, mobile-first match centre deployed to Cloudflare Pages.
+- **Acceptance Criteria:** Clean at `360×800` and `1280×800`; zero critical axe errors; reconnect pill reflects live/replaying/offline accurately.
+- **Relevant Tests:** `T-UI-01`, `T-UI-02`.
+- **Risks:** Scope creep into decorative animations — prioritize crisp broadcast clarity over visual gimmicks!
+
+### Phase 10 — PWA Offline, Web Push Wicket Alerts & Optional G1
+- **Priority:** P1 (Bonus / Good-to-Have — **only after Phases 1–9 are green!**) | **Est.:** 3–4 hrs | **Target:** 25 Dec Late / 26 Dec Early
+- **Order inside Phase 10:**
+  1. **B1 Offline PWA** (`vite-plugin-pwa` `injectManifest`, Workbox 7.4.1, IndexedDB snapshot, honest Offline banner).
+  2. **B2 Web Push Wicket Alerts** (`pywebpush` + VAPID, SSRF allowlist, auto-prune `404`/`410`, Profile toggle + iOS Home Screen instructions).
+  3. **G1 Redis Pub/Sub Verification** (`RedisPubSubBroker` + Compose `--profile scale` with 2 API containers + Redis; prove ball on Instance 1 reaches client on Instance 2).
+  4. **B3 Voice Ask** (*only if surplus time* — Web Speech API w/ graceful hide when unsupported).
+- **Dependencies:** Phase 9.
+- **Relevant Tests:** `T-PWA-01`, `T-PUSH-01`, `T-PUSH-02`, `T-WS-07`.
+- **Risks:** Half-finished bonus hurting UX → cut any incomplete bonus feature before freeze!
+
+### Phase 11 — Testing, 50-Client Load Verification & Final Production Hardening (15 pts)
+- **Priority:** P0 | **Est.:** 3–4 hrs | **Target:** 26 Dec Morning/Afternoon
+- **Objectives:** Run full `pytest` suite against real Postgres, Playwright E2E + offline test, execute **50-client WS load test against live public `wss://` link** (save raw latency report!), AI outage drill, daily `pg_dump` backup + restore test, external uptime monitor setup (monitor to 31 Jan 2027!), secret scan (`gitleaks` / manual).
+- **Dependencies:** Phases 1–10.
+- **Acceptance Criteria:** All core tests green; 50-client test records 0 drops, 0 dups, max < 1,000 ms; demo running cleanly in incognito mobile + desktop browsers.
+
+### Phase 12 — Final Competition Submission & Walkthrough Preparation (50% of Final Score!)
+- **Priority:** P0 | **Est.:** 2 hrs | **Target:** 26 Dec Evening (well before 11:59 PM IST!)
+- **Objectives:** Polish root `README.md` (architecture summary, live URL, API contract, local run, demo credentials *without* committing real admin secret? Note: provide fan test signup flow, keep admin creds private or clearly note reviewer instructions if requested!), double-check repo visibility & live link in incognito, draft crisp **3-line summary**, submit before cutoff (**links lock on submit!**), rehearse 20-minute AI walkthrough using [14-ai-walkthrough-preparation.md](14-ai-walkthrough-preparation.md).
+- **Acceptance Criteria:** Confirmation received from submission portal; live link uptime alert active until **31 Jan 2027**.
+
+---
+
+## 3. Cut-Line Rules (If Time Runs Short)
+
+If behind schedule on 25 Dec evening, cut **strictly from bottom up**:
+1. Cut B3 (Voice Ask) first.
+2. Keep G1 (`RedisPubSubBroker`) coded/documented as optional profile without complex multi-node prod deploy if single OCI VM passes 50 WS clients comfortably.
+3. Cut B2 (Web Push) only if B1 (Offline PWA) is already live & verified.
+4. **NEVER cut** M1–M7 core requirements, `GET /api/health`, reconnect replay, Ask the Match grounding, chat `422` moderation + `429` rate limit, or the 50-client live verification test!

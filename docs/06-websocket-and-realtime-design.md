@@ -1,0 +1,195 @@
+# 06 — WebSocket & Realtime System Design
+
+| Metadata | Value |
+|---|---|
+| **Status** | Draft |
+| **Last reviewed** | 2026-12-22 |
+| **Source-of-truth tier** | Tier 1 (M3 Realtime — 20 Evaluation Points!) + Tier 4 (G1 Scaling Architecture) |
+| **Related documents** | [02-system-architecture.md](02-system-architecture.md), [04-database-design.md](04-database-design.md), [05-api-specification.md](05-api-specification.md), [09-deployment-and-infrastructure.md](09-deployment-and-infrastructure.md) |
+| **Open decisions** | Max single-WS replay burst cap (default `500` balls), slow-consumer queue depth (default `128` frames), heartbeat interval (default `20s`) |
+
+---
+
+## 1. Why This Component Matters Most
+
+Realtime carries **20 points** — the single largest category in the Round 2 evaluation:
+> *"Our test: 50 clients on your live link, every ball to every client within 1 s; reconnect replay."*
+
+Additionally, the AI walkthrough specifically asks:
+> *"How a reconnecting fan gets missed balls ... and what breaks first at 100,000 fans."*
+
+---
+
+## 2. Endpoint, Query Parameters & Authentication
+
+**Endpoint:** `WS /ws?matchId=<id>&since=<seq>` (optionally `&token=<jwt>`)
+
+| Param | Required | Default | Semantics |
+|---|---|---|---|
+| `matchId` | Yes | — | Must match an existing match (`"demo"`). Unknown → close with code `4004`. |
+| `since` | No | `0` | Last integer `seq` successfully processed by client. Server replays all deliveries with `seq > since` in ascending order. Negative or non-integer → close with code `4000`. |
+| `token` | No | `None` | **Anonymous read-only connections MUST be allowed** so automated 50-client grading tests connect cleanly without credentials! If `token` is supplied and valid, server attaches `user_id` for optional personal notifications (e.g., own prediction receipts); invalid token does **not** expose private data (close `4001` only if explicitly invalid token sent). |
+
+> Note: Browser `WebSocket` API cannot set custom `Authorization` headers. Optional auth uses either query param `?token=` (be sure proxy logs redact query strings!) or a post-connect `{ "type": "auth", "token": "..." }` frame. See [10-security-design.md](10-security-design.md).
+
+---
+
+## 3. Event Message Contracts
+
+All server → client frames are UTF-8 JSON with a mandatory `"type"` field.
+
+### 3.1 Ball Event (Required Official Contract)
+```json
+{
+  "type": "ball",
+  "match_id": "demo",
+  "cycle": 1,
+  "innings": 1,
+  "seq": 11,
+  "over": 2,
+  "delivery_in_over": 5,
+  "legal_ball_number": 5,
+  "overs_display": "1.5",
+  "batter": "V. Kohli",
+  "non_striker": "R. Sharma",
+  "bowler": "M. Starc",
+  "batter_runs": 4,
+  "extra_runs": 0,
+  "extras_type": "none",
+  "total_runs": 4,
+  "is_legal": true,
+  "is_wicket": false,
+  "wicket_type": null,
+  "dismissed_batter": null,
+  "fielder": null,
+  "score": {
+    "runs": 18,
+    "wickets": 0,
+    "legal_balls": 11,
+    "overs": "1.5",
+    "run_rate": 9.82,
+    "target_runs": null,
+    "required_run_rate": null
+  },
+  "commentary": null,
+  "commentary_status": "pending",
+  "replayed": false,
+  "bowled_at": "2026-12-22T14:31:00.120Z"
+}
+```
+> Every replayed ball carries `"type": "ball"` and integer `"seq"` (identical schema, optional `"replayed": true`).
+
+### 3.2 Additional Event Types
+| `type` | Payload Summary | Notes |
+|---|---|---|
+| `replay_complete` | `{ "type": "replay_complete", "replayed_through_seq": 14, "history_truncated": false }` | Signals client switched from replay → live |
+| `commentary` | `{ "type": "commentary", "seq": 11, "commentary": "...", "commentary_status": "ready", "commentary_source": "llm" }` | Non-blocking patch after LLM/cache/fallback completes |
+| `chat` | `{ "type": "chat", "message": { "id", "user_id", "name", "text", "created_at" } }` | Approved messages only |
+| `prediction_scored` | `{ "type": "prediction_scored", "cycle": 1, "innings": 1, "over": 2, "actual_runs": 8, "winning_bucket": "6-10" }` | Signals frontend to refresh leaderboard + user predictions |
+| `innings_summary` | `{ "type": "innings_summary", "cycle": 1, "innings": 1, "highlights": [...], "source": "llm" }` | G2 3-highlight recap |
+| `cycle_started` | `{ "type": "cycle_started", "cycle": 2, "innings": 1, "seq": 125 }` | Signals `demo` looped cleanly while `seq` keeps rising |
+| `ping` / `pong` | `{ "type": "ping", "ts": ... }` | Application heartbeat (supplements RFC 6455 control frames) |
+| `error` | `{ "type": "error", "code": "...", "message": "..." }` | Fatal or notice message |
+
+---
+
+## 4. The Race-Free Subscribe-Buffer-Replay-Drain Protocol
+
+### 4.1 The Classic Bug (What Happens If Done Naively)
+If a server does:
+1. `SELECT * FROM deliveries WHERE seq > 10` → gets `11, 12, 13, 14`
+2. *<--- Ball `15` commits and broadcasts RIGHT HERE while client is not subscribed yet! --->*
+3. Subscribe client to live room → **Ball `15` is LOST forever!**
+
+Conversely, if you subscribe *first* and forward immediately while also querying DB, **Ball `14` arrives *before* `11, 12, 13` (out of order!) or arrives twice!**
+
+### 4.2 Our Solution: Concrete Walkthrough (`since=10`, balls `11..14`, live `15` mid-replay)
+
+Each connection holds a state machine: `BUFFERING` → `DRAINING` → `LIVE`.
+
+```mermaid
+sequenceDiagram
+    participant C as Client (lastSeenSeq=10)
+    participant H as WS Hub (per-match room)
+    participant Q as Conn Buffer & Send Queue
+    participant DB as PostgreSQL
+    participant S as Simulator
+
+    C->>H: Connect /ws?matchId=demo&since=10
+    Note over H,Q: Step 1: Register in BUFFERING mode BEFORE DB query
+    H->>Q: state = BUFFERING, buffer = []
+    H->>DB: Step 2: SELECT deliveries WHERE match_id='demo' AND seq > 10 ORDER BY seq ASC
+    Note over S,DB: Concurrent write! Ball 15 commits during SELECT
+    S->>DB: COMMIT seq=15
+    S->>H: publish(ball seq=15)
+    H->>Q: Client is BUFFERING → append seq=15 to buffer (NOT sent yet!)
+    DB-->>H: Returns rows [11, 12, 13, 14]
+    Note over H,C: Step 3: Stream DB replay strictly in order
+    H-->>C: send ball seq=11, 12, 13, 14 (high_water_seq = 14)
+    Note over H,Q: Step 4: Single event-loop turn — DRAIN & switch to LIVE
+    H->>Q: Drain buffer: drop any seq <= 14 (dedup!), enqueue seq=15
+    H->>Q: state = LIVE
+    H-->>C: send replay_complete (replayed_through_seq=14)
+    H-->>C: send ball seq=15 (replayed=false)
+    Note over C: Client sees 11, 12, 13, 14, 15 — ZERO gap, ZERO dup, IN ORDER!
+```
+
+### 4.3 Why This Works Even If Ball `14` Was in BOTH DB and Buffer
+Suppose the DB `SELECT` snapshot *included* `14` AND the broadcast for `14` arrived right after `BUFFERING` registration:
+- Step 3 sends `11, 12, 13, 14` and sets `high_water_seq = 14`.
+- Step 4 inspects buffered `[14, 15]`. Because `14 <= high_water_seq (14)`, **`14` is dropped**! Only `15` is sent!
+- **Edge Case — Non-ball events during buffering** (e.g., `commentary` for `seq=11` or `chat`): non-ball events are placed in the buffer and drained *after* `replay_complete` so the client already holds ball `11` before receiving commentary patch for `11`!
+
+### 4.4 Subtle Edge Case: Single-Loop Atomicity & Multi-Worker Ordering
+- Within one Python `asyncio` event loop, switching `state = LIVE` after draining `buffer` contains **no `await`**, so it executes atomically with respect to every `publish()` call!
+- What if a *second* DB write committed `16` before `15` finished broadcasting? (`EventBroker` ordering hazard when two concurrent writers commit out of order across workers.) Because `matches` row lock serializes writers and `publish()` happens right after `COMMIT` — rare out-of-order publishes are caught on the client via sequence-gap detection (if client receives `seq=16` when expecting `15`, client triggers a quick REST catch-up `GET /api/matches/demo/balls?since=14` and reconciles!). **Defense in depth on both server and client.**
+
+### 4.5 Large Replay Cap
+- If `latest_seq - since > 500`, WS replay streams in batches (up to 500 most recent or first 500? Wait: contract says *"every missed ball, in order"*!). Send in **paginated chunks of 200 rows** directly from DB until caught up (`high_water_seq` advances per chunk) while checking buffer size, so memory stays bounded! If the user's buffer overflows during a huge catch-up (e.g. > 512 live balls queued, impossible at 1 ball/3s unless disconnected 25 min during replay!), close with `4008` so client uses REST pagination and reconnects with updated `since`.
+
+---
+
+## 5. Connection Lifecycle, Heartbeats & Slow-Client Isolation
+
+1. **Per-Connection Writer Task:** `publish()` NEVER calls `await websocket.send_text(...)` inline in a loop over 50 clients! If Client #3 has 3G packet loss taking 5 seconds to flush TCP buffers, inline `await` would stall Clients #4–#50 past the 1-second SLA!
+   - Instead, each client has a dedicated bounded `asyncio.Queue(maxsize=128)` + dedicated writer coroutine.
+   - Broadcast simply iterates over clients calling `queue.put_nowait(json_str)` (pre-serialized **once** per event for all 50 clients — saves 50× CPU serialization!).
+   - If `asyncio.QueueFull` → **evict slow client** (`close(code=4008, reason="slow_consumer")`). Client reconnects with its `lastSeenSeq` and replays missed balls cleanly!
+2. **Heartbeats:** Server sends RFC 6455 ping (via Uvicorn `--ws-ping-interval 20 --ws-ping-timeout 20`) plus optional JSON heartbeat every 25s when idle, ensuring Caddy/NAT proxies never silently drop idle connections.
+3. **Cleanup:** `try / finally` always unregisters the connection from the match room, cancels the writer task, and releases references (zero memory leak across thousands of reconnects).
+4. **Client-Side Reconnect Strategy:**
+   - Exponential backoff with full jitter: `min(30s, 0.5s * 2^attempt) + random(0, 0.5s)`.
+   - Immediate reconnect attempt on browser `online` event or `visibilitychange` (tab wake).
+   - Always pass the highest **contiguous** `lastSeenSeq` stored in memory + `localStorage`/IndexedDB (persisting `lastSeenSeq` gives catch-up even after a full browser refresh!).
+   - Client deduplicates any incoming ball where `event.seq <= lastSeenSeq`.
+
+---
+
+## 6. Horizontal Scaling Across 2+ Instances (G1 — Redis Pub/Sub)
+
+### 6.1 Single-Instance vs Multi-Instance Topology
+
+```mermaid
+flowchart TB
+    LB["Caddy / Load Balancer"]
+    LB --> I1["Backend Instance 1<br/>(WS Hub A + API)"]
+    LB --> I2["Backend Instance 2<br/>(WS Hub B + API)"]
+    I1 <-->|"PUBLISH / SUBSCRIBE<br/>match:demo:events"| R[("Redis 7 Pub/Sub")]
+    I2 <-->|"PUBLISH / SUBSCRIBE<br/>match:demo:events"| R
+    I1 --> PG[("PostgreSQL<br/>(Single Source of Truth)")]
+    I2 --> PG
+    SIM["Simulator Leader<br/>(pg_try_advisory_lock)"] -.->|"Runs on 1 instance only"| I1
+```
+
+### 6.2 Exact Changes When Moving from 1 Instance → 2 Instances
+
+| Concern | Single Instance (`InMemoryBroker`) | Two+ Instances (`RedisPubSubBroker`) |
+|---|---|---|
+| **Event fan-out** | Direct Python call into local match room | Writer instance calls `PUBLISH match:{id}:events <json>`; every instance subscribes once per active match (multiplexed!) and fans out to local clients |
+| **Replay durability** | PostgreSQL `SELECT seq > since` | **Unchanged!** Redis Pub/Sub is *at-most-once*; PostgreSQL remains the durable replay store |
+| **Replay-to-live handoff** | Register `BUFFERING` → DB `SELECT` → drain | **Ensure Redis `SUBSCRIBE` is already active** *before* DB `SELECT` (if first client for that match on Instance B, await Redis `SUBSCRIBE` ACK before querying DB!) |
+| **Demo simulator** | Starts on app lifespan | Guarded by **PostgreSQL session advisory lock** (`pg_try_advisory_lock(hashtext('sim:' || match_id))`) so only **1 leader** bowls balls; standby retries periodically for automatic failover! |
+| **Chat rate limit (5 / 10s)** | In-process per-user `deque` | Move to **Redis sorted-set Lua script** (`ZREMRANGEBYSCORE` + `ZCARD` + `ZADD` + `EXPIRE`) so a user cannot send 5 msgs to Instance 1 + 5 msgs to Instance 2! |
+| **Failure mode if Redis drops** | N/A | Degrade cleanly: log alert, continue local broadcast + REST polling fallback; auto-reconnect Redis subscriber with backoff |
+
+> **Honest Capacity Note:** We do **not** claim 100,000 concurrent WebSocket users on a single free VM. On an OCI Always Free A1 VM (2 OCPU / 12 GB RAM) or 1 GB Micro VM, a single FastAPI/Uvicorn worker realistically targets **50–500+ concurrent WS clients** (to be verified empirically in Doc `11`; *no benchmark claimed yet!*). Scaling to 100,000 fans is analyzed honestly in [14-ai-walkthrough-preparation.md](14-ai-walkthrough-preparation.md).

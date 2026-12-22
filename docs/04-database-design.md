@@ -1,0 +1,527 @@
+# 04 — Database Design
+
+| Metadata | Value |
+|---|---|
+| **Status** | Draft |
+| **Last reviewed** | 2026-12-22 |
+| **Source-of-truth tier** | Tier 4 (Schema Design) enforcing Tier 1 (Official Contract & Scoring Rules) |
+| **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [05-api-specification.md](05-api-specification.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [07-ai-system-design.md](07-ai-system-design.md) |
+| **Open decisions** | Demo retention pruning policy (keep last 20,000 deliveries vs keep all on OCI 200 GB disk), cumulative vs per-cycle leaderboard default, 1-indexed `over_number` confirmation |
+
+---
+
+## 1. Design Principles
+
+1. **PostgreSQL as Single Source of Truth:** Every delivery, prediction, chat message, summary, and subscription is committed to PostgreSQL before being exposed or broadcast.
+2. **Monotonic Sequence Authority:** `matches.current_seq` (`BIGINT`) is incremented inside a `SELECT ... FOR UPDATE` transaction on the match row — guaranteeing gap-free, strictly increasing `seq` per match even across concurrent requests or multiple instances.
+3. **Immutable Event Log + Write-Time Snapshots:** `deliveries` rows are append-only (except async `commentary_*` updates). Running totals (`cumulative_runs`, `cumulative_wickets`, `cumulative_legal_balls`) are computed atomically in the insert transaction for O(1) scoreboard reads and exact historical WS replay snapshots.
+4. **Loop-Safe Demo Architecture (`cycle_number`):** Because `demo` loops forever while `seq` keeps growing monotonically, `innings` and `predictions` include `cycle_number`. Loop 2 resets the scoreboard cleanly and unlocks fresh predictions **without** resetting `seq`!
+5. **No Unnecessary Tables:** No standalone `leaderboard` table (derived via indexed SQL aggregation on `predictions`); no bloated event-bus tables. Exactly **10 tables**, each tied directly to a requirement.
+
+---
+
+## 2. Entity-Relationship Diagram
+
+```mermaid
+erDiagram
+    users ||--o{ predictions : "places"
+    users ||--o{ chat_messages : "sends"
+    users ||--o{ push_subscriptions : "registers"
+
+    matches ||--o{ innings : "contains"
+    matches ||--o{ deliveries : "records"
+    matches ||--o{ predictions : "scopes"
+    matches ||--o{ chat_messages : "hosts"
+    matches ||--o{ push_subscriptions : "targets"
+    matches ||--o{ innings_summaries : "summarizes"
+
+    innings ||--o{ deliveries : "groups"
+    innings ||--o| innings_summaries : "summarized_by"
+
+    users {
+        uuid id PK
+        varchar email UK
+        varchar name
+        text password_hash
+        varchar role
+        boolean is_active
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    matches {
+        varchar id PK
+        varchar title
+        varchar team_a
+        varchar team_b
+        int overs_per_innings
+        varchar status
+        int current_cycle
+        int current_innings_number
+        bigint current_seq
+        boolean is_demo
+        boolean simulator_enabled
+        int simulator_interval_ms
+        timestamptz last_ball_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    innings {
+        uuid id PK
+        varchar match_id FK
+        int cycle_number
+        int innings_number
+        varchar batting_team
+        varchar bowling_team
+        int target_runs
+        int total_runs
+        int wickets
+        int legal_balls
+        varchar status
+        timestamptz started_at
+        timestamptz ended_at
+    }
+
+    deliveries {
+        uuid id PK
+        varchar match_id FK
+        uuid innings_id FK
+        int cycle_number
+        int innings_number
+        bigint seq
+        int over_number
+        int delivery_in_over
+        int legal_ball_number
+        varchar batter
+        varchar non_striker
+        varchar bowler
+        int batter_runs
+        int extra_runs
+        varchar extras_type
+        int total_runs
+        boolean is_legal
+        boolean is_wicket
+        varchar wicket_type
+        varchar dismissed_batter
+        varchar fielder
+        int cumulative_runs
+        int cumulative_wickets
+        int cumulative_legal_balls
+        text commentary_text
+        varchar commentary_status
+        varchar commentary_source
+        varchar event_signature
+        timestamptz bowled_at
+    }
+
+    innings_summaries {
+        uuid id PK
+        uuid innings_id FK
+        varchar match_id FK
+        jsonb highlights
+        varchar source
+        varchar model_used
+        timestamptz created_at
+    }
+
+    predictions {
+        uuid id PK
+        varchar match_id FK
+        int cycle_number
+        int innings_number
+        int over_number
+        uuid user_id FK
+        varchar bucket
+        varchar status
+        int actual_runs
+        int points_awarded
+        timestamptz created_at
+        timestamptz scored_at
+    }
+
+    chat_messages {
+        uuid id PK
+        varchar match_id FK
+        uuid user_id FK
+        varchar display_name_snapshot
+        text text
+        varchar moderation_status
+        boolean is_visible
+        timestamptz created_at
+    }
+
+    push_subscriptions {
+        uuid id PK
+        uuid user_id FK
+        varchar match_id FK
+        text endpoint UK
+        text p256dh
+        text auth
+        varchar user_agent
+        boolean is_active
+        int failure_count
+        timestamptz last_success_at
+        timestamptz created_at
+    }
+
+    ai_commentary_cache {
+        varchar cache_key PK
+        text commentary_text
+        varchar model_used
+        int hit_count
+        timestamptz created_at
+    }
+
+    ai_usage_logs {
+        bigserial id PK
+        varchar task_type
+        varchar provider
+        varchar model
+        varchar status
+        int latency_ms
+        int prompt_tokens
+        int completion_tokens
+        timestamptz created_at
+    }
+```
+
+---
+
+## 3. Detailed Table Specifications
+
+> Note on enums: prefer `VARCHAR` + PostgreSQL `CHECK` constraints (or SQLAlchemy `native_enum=False`) over native PostgreSQL `ENUM` types so Alembic migrations remain painless when adding values later.
+
+### 3.1 `users`
+- **Purpose:** Authenticated fans and admins.
+- **Relationships:** 1:N to `predictions`, `chat_messages`, `push_subscriptions`.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `email` | `VARCHAR(254)` | NO | — | `UNIQUE`, stored lowercased/trimmed (or `CITEXT` extension) |
+| `name` | `VARCHAR(100)` | NO | — | Trimmed non-empty display name |
+| `password_hash` | `TEXT` | NO | — | Argon2id hash string from `pwdlib` (never serialized!) |
+| `role` | `VARCHAR(16)` | NO | `'fan'` | `CHECK (role IN ('fan', 'admin'))` |
+| `is_active` | `BOOLEAN` | NO | `true` | Allows soft account disable without breaking history |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+| `updated_at` | `TIMESTAMPTZ` | NO | `now()` | Updated on profile/role change |
+
+- **Indexes:** Unique index on `lower(email)`.
+
+### 3.2 `matches`
+- **Purpose:** Match configuration, live simulator control, and authoritative monotonic `seq` counter.
+- **Relationships:** 1:N to `innings`, `deliveries`, `predictions`, `chat_messages`, `innings_summaries`, `push_subscriptions`.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `VARCHAR(64)` | NO | — | `PK` — slug such as `'demo'` (directly matches API `:id`) |
+| `title` | `VARCHAR(160)` | NO | — | e.g., `"IND XI vs AUS XI — Demo T10"` |
+| `team_a` | `VARCHAR(64)` | NO | — | e.g., `"IND XI"` |
+| `team_b` | `VARCHAR(64)` | NO | — | e.g., `"AUS XI"` |
+| `overs_per_innings` | `SMALLINT` | NO | `10` | `CHECK (overs_per_innings BETWEEN 1 AND 50)` |
+| `status` | `VARCHAR(24)` | NO | `'live'` | `CHECK (status IN ('scheduled','live','innings_break','completed'))` |
+| `current_cycle` | `INT` | NO | `1` | Increments when `demo` loops back to Innings 1 (`>= 1`) |
+| `current_innings_number` | `SMALLINT` | NO | `1` | `CHECK (current_innings_number IN (1, 2))` |
+| `current_seq` | `BIGINT` | NO | `0` | Monotonic sequence authority (`SELECT ... FOR UPDATE`) |
+| `is_demo` | `BOOLEAN` | NO | `false` | `true` enables infinite looping |
+| `simulator_enabled` | `BOOLEAN` | NO | `false` | Controlled by admin `POST /api/matches/:id/simulate` |
+| `simulator_interval_ms` | `INT` | NO | `3000` | `CHECK (simulator_interval_ms BETWEEN 500 AND 10000)` |
+| `last_ball_at` | `TIMESTAMPTZ` | YES | `NULL` | Heartbeat/watchdog checks staleness |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+| `updated_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+### 3.3 `innings`
+- **Purpose:** One row per innings within a match loop cycle; stores denormalized quick-read summary updated inside the ball commit transaction.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
+| `cycle_number` | `INT` | NO | `1` | `>= 1` |
+| `innings_number` | `SMALLINT` | NO | — | `CHECK (innings_number IN (1, 2))` |
+| `batting_team` | `VARCHAR(64)` | NO | — | |
+| `bowling_team` | `VARCHAR(64)` | NO | — | |
+| `target_runs` | `INT` | YES | `NULL` | Set for Innings 2 (`innings_1.total_runs + 1`) |
+| `total_runs` | `INT` | NO | `0` | `>= 0` (reconciles with `SUM(deliveries.total_runs)`) |
+| `wickets` | `SMALLINT` | NO | `0` | `CHECK (wickets BETWEEN 0 AND 10)` |
+| `legal_balls` | `INT` | NO | `0` | `>= 0` (reconciles with `COUNT(*) WHERE is_legal`) |
+| `status` | `VARCHAR(24)` | NO | `'live'` | `CHECK (status IN ('live','completed'))` |
+| `started_at` | `TIMESTAMPTZ` | NO | `now()` | |
+| `ended_at` | `TIMESTAMPTZ` | YES | `NULL` | |
+
+- **Unique Constraint:** `UNIQUE (match_id, cycle_number, innings_number)`.
+
+### 3.4 `deliveries` (Core Event Log)
+- **Purpose:** Immutable persisted record for every single ball bowled (legal or illegal), ordered strictly by `seq`.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
+| `innings_id` | `UUID` | NO | — | `FK -> innings.id ON DELETE CASCADE` |
+| `cycle_number` | `INT` | NO | — | Denormalized from `innings` for fast filtered queries |
+| `innings_number` | `SMALLINT` | NO | — | `1` or `2` |
+| `seq` | `BIGINT` | NO | — | Monotonically increasing per match (`>= 1`) |
+| `over_number` | `SMALLINT` | NO | — | **1-indexed (`1..overs_per_innings`)** — see Ambiguity A1 |
+| `delivery_in_over` | `SMALLINT` | NO | — | Raw ordinal inside over (`1, 2, 3, ...`, includes extras) |
+| `legal_ball_number` | `SMALLINT` | YES | `NULL` | `1..6` when `is_legal=true`; `NULL` for wide/no-ball |
+| `batter` | `VARCHAR(100)` | NO | — | Striker facing the delivery |
+| `non_striker` | `VARCHAR(100)` | NO | — | Non-striker |
+| `bowler` | `VARCHAR(100)` | NO | — | Bowler |
+| `batter_runs` | `SMALLINT` | NO | `0` | `CHECK (batter_runs BETWEEN 0 AND 6)` |
+| `extra_runs` | `SMALLINT` | NO | `0` | `CHECK (extra_runs >= 0)` |
+| `extras_type` | `VARCHAR(16)` | NO | `'none'` | `CHECK (extras_type IN ('none','wide','no_ball','bye','leg_bye','penalty'))` |
+| `total_runs` | `SMALLINT` | NO | `0` | `CHECK (total_runs = batter_runs + extra_runs)` |
+| `is_legal` | `BOOLEAN` | NO | — | `CHECK (is_legal = (extras_type NOT IN ('wide','no_ball')))` |
+| `is_wicket` | `BOOLEAN` | NO | `false` | |
+| `wicket_type` | `VARCHAR(32)` | YES | `NULL` | `bowled`, `caught`, `lbw`, `run_out`, `stumped`, `hit_wicket` |
+| `dismissed_batter` | `VARCHAR(100)` | YES | `NULL` | May equal `non_striker` on run out! |
+| `fielder` | `VARCHAR(100)` | YES | `NULL` | Catcher/stumper/run-out thrower |
+| `cumulative_runs` | `INT` | NO | — | Innings total *after* this delivery |
+| `cumulative_wickets` | `SMALLINT` | NO | — | Innings wickets *after* this delivery |
+| `cumulative_legal_balls` | `INT` | NO | — | Innings legal balls *after* this delivery |
+| `commentary_text` | `TEXT` | YES | `NULL` | Populated asynchronously (never blocks insert/WS!) |
+| `commentary_status` | `VARCHAR(16)` | NO | `'pending'` | `CHECK (commentary_status IN ('pending','ready','fallback','failed'))` |
+| `commentary_source` | `VARCHAR(24)` | YES | `NULL` | `CHECK (commentary_source IS NULL OR commentary_source IN ('llm','cached_llm','template_fallback'))` |
+| `event_signature` | `VARCHAR(128)` | YES | `NULL` | Deterministic cache key hash of ball event attributes |
+| `bowled_at` | `TIMESTAMPTZ` | NO | `now()` | Server UTC commit time |
+
+- **Unique Constraints:**
+  - `UNIQUE (match_id, seq)` — core invariant for replay & deduplication!
+  - `UNIQUE (innings_id, over_number, delivery_in_over)` — prevents duplicate slot inside an over.
+- **Indexes:**
+  - `(match_id, seq ASC)` — primary index for `GET /api/matches/:id/balls?since=<seq>` and WS replay! (Covered by unique constraint.)
+  - `(innings_id, over_number)` — fast over-run sum for prediction scoring.
+  - `(innings_id, batter)` and `(innings_id, bowler)` — fast SQL scorecard & Ask the Match aggregations.
+  - `(match_id, cycle_number, innings_number, seq DESC)` — fast latest-state reads.
+
+### 3.5 `innings_summaries` (G2)
+- **Purpose:** Persisted 3-highlight grounded recap generated when an innings ends.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `innings_id` | `UUID` | NO | — | `UNIQUE`, `FK -> innings.id ON DELETE CASCADE` |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
+| `highlights` | `JSONB` | NO | — | Array of 3 objects: `[{"text": "...", "evidence_seq": [12, 18]}]` |
+| `source` | `VARCHAR(24)` | NO | — | `CHECK (source IN ('llm','template_fallback'))` |
+| `model_used` | `VARCHAR(100)` | YES | `NULL` | |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+### 3.6 `predictions`
+- **Purpose:** Fan over-run bucket predictions and deterministic scoring results.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
+| `cycle_number` | `INT` | NO | — | Current `matches.current_cycle` at submission time |
+| `innings_number` | `SMALLINT` | NO | — | `CHECK (innings_number IN (1, 2))` |
+| `over_number` | `SMALLINT` | NO | — | 1-indexed target over (`1..overs_per_innings`) |
+| `user_id` | `UUID` | NO | — | `FK -> users.id ON DELETE CASCADE` |
+| `bucket` | `VARCHAR(8)` | NO | — | `CHECK (bucket IN ('0-5','6-10','11+'))` |
+| `status` | `VARCHAR(16)` | NO | `'pending'` | `CHECK (status IN ('pending','scored','void'))` |
+| `actual_runs` | `INT` | YES | `NULL` | Runs scored in that over across all deliveries incl. extras |
+| `points_awarded` | `SMALLINT` | YES | `NULL` | `CHECK (points_awarded IS NULL OR points_awarded IN (0, 3, 10))` |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+| `scored_at` | `TIMESTAMPTZ` | YES | `NULL` | |
+
+- **Unique Constraint:** `UNIQUE (match_id, cycle_number, innings_number, over_number, user_id)` — **enforces 1 prediction per fan per over under race conditions!**
+- **Indexes:**
+  - `(match_id, status, cycle_number, innings_number, over_number)` — fast batch settlement at over end.
+  - `(match_id, user_id, points_awarded)` WHERE `status = 'scored'` — fast leaderboard aggregation.
+
+### 3.7 `chat_messages`
+- **Purpose:** Persisted match-specific fan chat. Rejected/abusive messages (HTTP 422) are **never** broadcast and optionally not stored (or stored only with `is_visible=false` for moderation audit; default recommendation: **do not persist abusive plaintext beyond a short-lived redacted metric/log** to reduce privacy/abuse liability — keep `moderation_status = 'approved'` & `is_visible = true` for published rows, plus optional anonymized counter in `ai_usage_logs`!).
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
+| `user_id` | `UUID` | YES | `NULL` | `FK -> users.id ON DELETE SET NULL` (preserves chat thread on account delete!) |
+| `display_name_snapshot` | `VARCHAR(100)` | NO | — | Set to user's name at post time; overwritten to `"Deleted Fan"` on deletion |
+| `text` | `TEXT` | NO | — | `CHECK (char_length(text) BETWEEN 1 AND 500)` |
+| `moderation_status` | `VARCHAR(24)` | NO | `'approved'` | `CHECK (moderation_status IN ('approved','rule_passed'))` |
+| `is_visible` | `BOOLEAN` | NO | `true` | Allows admin moderation hide later |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+- **Indexes:** `(match_id, created_at DESC, id DESC)` — cursor-based chat history pagination.
+
+### 3.8 `push_subscriptions` (B2)
+- **Purpose:** Standard Web Push (RFC 8030) subscription records for wicket alerts.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `user_id` | `UUID` | NO | — | `FK -> users.id ON DELETE CASCADE` (authenticated opt-in prevents spam) |
+| `match_id` | `VARCHAR(64)` | YES | `NULL` | `FK -> matches.id ON DELETE CASCADE` (`NULL` = all live matches) |
+| `endpoint` | `TEXT` | NO | — | `UNIQUE` browser push relay URL (validate HTTPS & SSRF allowlist!) |
+| `p256dh` | `TEXT` | NO | — | Client ECDH public key (base64url) |
+| `auth` | `TEXT` | NO | — | Client auth secret (base64url) |
+| `user_agent` | `VARCHAR(255)` | YES | `NULL` | Debug/device label only |
+| `is_active` | `BOOLEAN` | NO | `true` | Set `false` on HTTP `404`/`410` from push service |
+| `failure_count` | `SMALLINT` | NO | `0` | Deactivate after 3 consecutive transient errors |
+| `last_success_at` | `TIMESTAMPTZ` | YES | `NULL` | |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+- **Indexes:** `(match_id, is_active)` WHERE `is_active = true` — fast wicket fan-out lookup.
+
+### 3.9 `ai_commentary_cache`
+- **Purpose:** Content-addressed cache of verified LLM-generated commentary lines keyed by delivery outcome attributes (solves 28,800 balls/day vs free-tier LLM caps).
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `cache_key` | `VARCHAR(128)` | NO | — | `PK` SHA-256 hex of canonical ball facts (outcome, wicket_type, extras_type, runs, over_phase, slot_variant) |
+| `commentary_text` | `TEXT` | NO | — | Template-parameterized or literal grounded line (see Doc `07`) |
+| `model_used` | `VARCHAR(100)` | NO | — | |
+| `hit_count` | `INT` | NO | `0` | Observability |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+### 3.10 `ai_usage_logs`
+- **Purpose:** Lightweight audit and rate-budget accounting across providers (zero prompt PII logged!).
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `BIGSERIAL` | NO | — | `PK` |
+| `task_type` | `VARCHAR(24)` | NO | — | `CHECK (task_type IN ('commentary','ask','moderation','summary'))` |
+| `provider` | `VARCHAR(40)` | NO | — | `groq`, `gemini`, `cf_ai`, `openrouter`, `template`, `rules` |
+| `model` | `VARCHAR(100)` | NO | — | |
+| `status` | `VARCHAR(24)` | NO | — | `ok`, `timeout`, `rate_limited`, `error`, `fallback`, `cache_hit`, `blocked` |
+| `latency_ms` | `INT` | NO | `0` | |
+| `prompt_tokens` | `INT` | YES | `NULL` | |
+| `completion_tokens` | `INT` | YES | `NULL` | |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+- **Indexes:** `(provider, model, created_at DESC)` — exact rolling RPM/RPD budget checks inside backend.
+
+---
+
+## 4. Cricket Scoring Derivation Rules & Canonical SQL
+
+### 4.1 Legal Delivery Accounting
+- `is_legal = (extras_type NOT IN ('wide', 'no_ball'))`.
+- **Byes (`bye`) and leg-byes (`leg_bye`) ARE legal deliveries** (they increment legal ball count and add to `total_runs`, NOT `batter_runs` and NOT bowler's runs conceded!).
+- **Wides (`wide`) and no-balls (`no_ball`) are NOT legal deliveries** (do NOT increment `legal_balls`, DO add to `total_runs` and bowler's runs conceded).
+- **Overs display formula** (never use float arithmetic `legal_balls / 6` as `1.6`!):
+  - `completed_overs = legal_balls // 6`
+  - `balls_in_current_over = legal_balls % 6`
+  - `overs_display = f"{completed_overs}.{balls_in_current_over}"` (e.g., `14` legal balls → `"2.2"`)
+- **Run rate formula:**
+  - `run_rate = round((total_runs * 6.0) / legal_balls, 2)` if `legal_balls > 0` else `0.00`.
+- **Required run rate (Innings 2):**
+  - `runs_needed = max(0, target_runs - total_runs)`
+  - `balls_remaining = (overs_per_innings * 6) - legal_balls`
+  - `req_run_rate = round((runs_needed * 6.0) / balls_remaining, 2)` if `balls_remaining > 0` else `None`.
+- **Wickets credited to bowler:** exclude `'run_out'`, `'retired_hurt'`, `'obstructing_field'`.
+
+### 4.2 Prediction Bucket & Scoring Function
+- `bucket_of(runs)`:
+  - `0 <= runs <= 5` → `'0-5'` (index `0`)
+  - `6 <= runs <= 10` → `'6-10'` (index `1`)
+  - `runs >= 11` → `'11+'` (index `2`)
+- `score_prediction(predicted_bucket, actual_runs)`:
+  - `diff = abs(INDEX[predicted_bucket] - INDEX[bucket_of(actual_runs)])`
+  - `diff == 0` → `10`
+  - `diff == 1` → `3`
+  - `diff == 2` → `0`
+
+### 4.3 Key Analytical SQL Queries
+
+**Top Scorers (Current Cycle & Innings — powers Ask the Match & Scorecard):**
+```sql
+SELECT
+  batter,
+  SUM(batter_runs) AS runs,
+  COUNT(*) FILTER (WHERE extras_type <> 'wide') AS balls_faced,
+  COUNT(*) FILTER (WHERE batter_runs = 4 AND extras_type IN ('none','no_ball')) AS fours,
+  COUNT(*) FILTER (WHERE batter_runs = 6 AND extras_type IN ('none','no_ball')) AS sixes
+FROM deliveries
+WHERE innings_id = :innings_id
+GROUP BY batter
+ORDER BY runs DESC, balls_faced ASC, batter ASC
+LIMIT 5;
+```
+
+**Leaderboard (Deterministic Tie-Breaking):**
+```sql
+SELECT
+  u.id AS user_id,
+  u.name,
+  COALESCE(SUM(p.points_awarded), 0) AS total_points,
+  COUNT(*) FILTER (WHERE p.points_awarded = 10) AS exact_hits,
+  COUNT(*) FILTER (WHERE p.points_awarded = 3) AS adjacent_hits,
+  COUNT(*) FILTER (WHERE p.status = 'scored') AS predictions_scored,
+  MIN(p.scored_at) FILTER (WHERE p.points_awarded = 10) AS earliest_exact_at
+FROM predictions p
+JOIN users u ON u.id = p.user_id
+WHERE p.match_id = :match_id
+  AND p.status = 'scored'
+GROUP BY u.id, u.name
+ORDER BY
+  total_points DESC,
+  exact_hits DESC,
+  adjacent_hits DESC,
+  earliest_exact_at ASC NULLS LAST,
+  u.id ASC
+LIMIT 100;
+```
+
+**Missed Balls Replay (`GET /api/matches/:id/balls?since=<seq>`):**
+```sql
+SELECT *
+FROM deliveries
+WHERE match_id = :match_id
+  AND seq > :since
+ORDER BY seq ASC
+LIMIT :limit;
+```
+
+---
+
+## 5. Transaction Boundaries & Consistency
+
+1. **Insert Delivery + Update Match/Innings + Settle Over Predictions** — executed in **one ACID transaction**:
+   - `SELECT * FROM matches WHERE id = :id FOR UPDATE` (serializes all writers for that match)
+   - Determine active `innings` (or create next innings / advance `current_cycle` if previous innings completed!)
+   - Compute `next_seq = match.current_seq + 1`, `is_legal`, `over_number`, `delivery_in_over`, `legal_ball_number`, running totals
+   - `INSERT INTO deliveries ...`
+   - `UPDATE innings SET total_runs=..., wickets=..., legal_balls=...`
+   - If over completed (6th legal ball) OR innings completed (all out / max overs / target chased):
+     - `SELECT SUM(total_runs) FROM deliveries WHERE innings_id = :iid AND over_number = :over`
+     - `UPDATE predictions SET actual_runs=..., points_awarded=..., status='scored', scored_at=now() WHERE match_id=:mid AND cycle_number=:c AND innings_number=:inn AND over_number=:over AND status='pending'`
+   - `UPDATE matches SET current_seq = :next_seq, last_ball_at = now(), ...`
+   - `COMMIT`
+   - **Only after `COMMIT` succeeds** publish WebSocket events and enqueue async AI/Push tasks!
+2. **Submit Prediction** — single transaction with lock check:
+   - Check `EXISTS (SELECT 1 FROM deliveries WHERE match_id=:mid AND cycle_number=:c AND innings_number=:inn AND over_number=:over)` → if true, return `409 Conflict` (`"Over already started; predictions are locked"`).
+   - Attempt `INSERT INTO predictions (...)` → catch `UniqueViolationError` (`23505`) and return `409 Conflict` (`"Prediction already submitted for this over"`).
+   - Note: subtle race between prediction INSERT and ball 1 INSERT is closed by taking `SELECT id FROM matches WHERE id=:mid FOR SHARE` (or `FOR UPDATE` — fast at 0.33 balls/s!) before checking whether the over has started!
+
+---
+
+## 6. Storage Sizing, Retention & Data Lifecycle
+
+At 1 delivery every 3 seconds = **28,800 deliveries/day**:
+- 40 days (22 Dec 2026 → 31 Jan 2027) ≈ **1,152,000 rows**.
+- Avg row + indexes ≈ **400–550 bytes** → **~460–630 MB** total!
+- On **Oracle Cloud Always Free (200 GB block pool, ≥ 47 GB boot volume)**: 630 MB is < 2% of disk — completely comfortable!
+- On **Supabase Free (500 MB cap)**: **would overflow before 31 Jan without pruning!**
+- **Proposed Housekeeping Policy (safe for monotonic `seq`):**
+  - Keep **last 7 days** (≈ 200,000 deliveries ≈ 90–110 MB) OR last `500` completed demo cycles in `deliveries` if running on tight storage.
+  - Never delete deliveries from `current_cycle` or reset `matches.current_seq`.
+  - If a reconnecting client sends `since` older than the oldest retained `seq`, return a clean notice/flag `history_truncated: true` + `earliest_available_seq` so clients fast-forward gracefully instead of hanging.
+  - Prune `ai_usage_logs` older than 30 days.
+  - User account deletion: `chat_messages.user_id` → `NULL` + `display_name_snapshot = 'Deleted Fan'`; `push_subscriptions` → `CASCADE` delete; `predictions` → `CASCADE` delete (or anonymize — default `CASCADE` for GDPR cleanliness).
+
+---
+
+## 7. SQLAlchemy 2.0 & Alembic Strategy
+
+- **ORM Style:** SQLAlchemy 2.0 declarative `Mapped[T]` / `mapped_column()` models with async `AsyncSession` (`asyncpg` driver) and explicit `expire_on_commit=False`.
+- **Connection Pool Sizing:** On a 1–2 OCPU / 1–12 GB VM with PostgreSQL default `max_connections = 100`, configure `pool_size=10, max_overflow=10, pool_pre_ping=True, pool_recycle=1800`. Never hold a DB session open while awaiting an LLM HTTP call or WebSocket `receive()`!
+- **Alembic Workflow:**
+  - Async `env.py` configured from `DATABASE_URL` env var (never hardcoded credentials).
+  - Sequential, descriptive, reversible migrations (`0001_initial_schema.py`, etc.).
+  - Production startup runs `alembic upgrade head` in a one-shot release/entrypoint step (before Uvicorn starts, so multiple instances never race migrations).
+  - Seed script (`scripts/seed_demo.py`) is **idempotent**: creates `demo` match and env-configured admin user only if missing.
