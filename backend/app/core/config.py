@@ -1,0 +1,109 @@
+"""Application configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# Resolve repo root `.env` so running from either repo root or `backend/` finds it.
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+Environment = Literal["development", "test", "staging", "production"]
+
+_INSECURE_SECRET_MARKERS = ("change_me", "changeme", "secret", "example", "placeholder")
+
+
+class Settings(BaseSettings):
+    """Typed environment settings for the Krikbuzz Live API."""
+
+    model_config = SettingsConfigDict(
+        env_file=(_BACKEND_DIR / ".env", _REPO_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "Krikbuzz Live API"
+    environment: Environment = "development"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    enable_docs: bool = True
+
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+    )
+
+    database_url: str = Field(
+        default="postgresql+asyncpg://krikbuzz:krikbuzz_local_dev@localhost:5432/krikbuzz"
+    )
+    db_pool_size: int = Field(default=10, ge=1, le=50)
+    db_max_overflow: int = Field(default=10, ge=0, le=50)
+    db_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    db_echo: bool = False
+
+    # Reserved for upcoming auth, simulator, AI, and push vertical slices.
+    jwt_secret: str = ""
+    jwt_access_token_expire_minutes: int = Field(default=1440, ge=5, le=10080)
+    demo_simulator_enabled: bool = False
+    demo_simulator_interval_ms: int = Field(default=3000, ge=500, le=10000)
+    demo_overs_per_innings: int = Field(default=10, ge=1, le=50)
+    redis_url: str = ""
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: object) -> list[str]:
+        if isinstance(value, list):
+            return [str(item).strip().rstrip("/") for item in value if str(item).strip()]
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                if not isinstance(parsed, list):
+                    raise ValueError("CORS_ORIGINS JSON value must be a list of origin strings")
+                return [str(item).strip().rstrip("/") for item in parsed if str(item).strip()]
+            return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+        raise ValueError("CORS_ORIGINS must be a comma-separated string or JSON list")
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("DATABASE_URL must not be empty")
+        if not cleaned.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "DATABASE_URL must use the async PostgreSQL driver prefix 'postgresql+asyncpg://'"
+            )
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_production_guards(self) -> Settings:
+        if self.environment == "production":
+            lowered_origins = [origin.strip() for origin in self.cors_origins]
+            if "*" in lowered_origins:
+                raise ValueError("CORS_ORIGINS cannot contain '*' in production")
+            if self.jwt_secret:
+                if len(self.jwt_secret) < 32:
+                    raise ValueError("JWT_SECRET must be at least 32 characters in production")
+                if any(marker in self.jwt_secret.lower() for marker in _INSECURE_SECRET_MARKERS):
+                    raise ValueError("JWT_SECRET must not contain placeholder text in production")
+            else:
+                raise ValueError("JWT_SECRET is required in production")
+        return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings."""
+    return Settings()

@@ -1,0 +1,55 @@
+:root {
+  /* Palette — derived from Krikbuzz Live stadium artwork & UI concept */
+  --bg-canvas: #080d13;
+  --bg-surface: #0f1722;
+  --bg-surface-raised: #141f2d;
+  --bg-surface-hover: #1a2738;
+  --bg-overlay: rgba(8, 13, 19, 0.86);
+
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.24);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #b6c2d2;
+  --text-muted: #8494a7;
+
+  /* Cricket pitch emerald — primary brand accent */
+  --accent-emerald: #10b981;
+  --accent-emerald-bright: #34d399;
+  --accent-emerald-deep: #059669;
+  --accent-emerald-tint: rgba(16, 185, 129, 0.14);
+  --accent-emerald-border: rgba(52, 211, 153, 0.34);
+  --text-on-emerald: #041b13;
+
+  /* Semantic statuses */
+  --status-ok: #34d399;
+  --status-ok-bg: rgba(16, 185, 129, 0.14);
+  --status-warn: #fbbf24;
+  --status-warn-bg: rgba(245, 158, 11, 0.14);
+  --status-error: #f87171;
+  --status-error-bg: rgba(239, 68, 68, 0.14);
+  --status-neutral: #94a3b8;
+  --status-neutral-bg: rgba(148, 163, 184, 0.12);
+
+  /* Typography */
+  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Spacing & Layout */
+  --container-max: 1200px;
+  --header-height: 64px;
+  --mobile-nav-height: 64px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-base: 220ms ease;
+}

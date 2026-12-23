@@ -6,7 +6,7 @@
 | **Last reviewed** | 2026-12-22 |
 | **Competition** | India AI Open by AccioJob — Round 2 (Full Stack Developer · Build · Solo) |
 | **Project** | Krikbuzz Live (`demo` always-live cricket match centre with AI) |
-| **Phase** | Architecture Research & Documentation Only (Zero application code written) |
+| **Phase** | Initial Application Foundation built (`feat/initial-foundation`); domain features & cloud deploy still planned |
 | **Primary sources** | [PROBLEM_STATEMENT.md](../initial-doc/PROBLEM_STATEMENT.md), [ROUND_2_RULES_AND_BUILD_GUIDE.md](../initial-doc/ROUND_2_RULES_AND_BUILD_GUIDE.md) |
 | **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Demo cycle leaderboard semantics, Over numbering (1-indexed vs 0-indexed), Primary LLM quota ceiling |
 
