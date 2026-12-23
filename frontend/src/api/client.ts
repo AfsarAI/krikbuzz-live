@@ -21,27 +21,36 @@ export class ApiError extends Error {
 export interface RequestOptions extends Omit<RequestInit, 'signal'> {
   timeoutMs?: number
   signal?: AbortSignal
+  token?: string | null
 }
 
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<{ data: T; status: number; roundTripMs: number }> {
-  const { timeoutMs = 6000, signal, headers, ...init } = options
+  const { timeoutMs = 8000, signal, token, headers, ...init } = options
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
 
   const handleExternalAbort = () => controller.abort()
   signal?.addEventListener('abort', handleExternalAbort, { once: true })
 
+  const mergedHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...(headers as Record<string, string> | undefined),
+  }
+  if (init.body && !mergedHeaders['Content-Type']) {
+    mergedHeaders['Content-Type'] = 'application/json'
+  }
+  if (token) {
+    mergedHeaders.Authorization = `Bearer ${token}`
+  }
+
   const started = performance.now()
   try {
     const response = await fetch(buildApiUrl(path), {
       ...init,
-      headers: {
-        Accept: 'application/json',
-        ...headers,
-      },
+      headers: mergedHeaders,
       signal: controller.signal,
     })
 
@@ -52,14 +61,23 @@ export async function apiRequest<T>(
 
     if (!response.ok) {
       const envelope = (body ?? {}) as ApiErrorEnvelope
-      throw new ApiError(
-        envelope.error?.message ?? envelope.detail ?? `Request failed (${response.status})`,
-        {
-          status: response.status,
-          code: envelope.error?.code ?? `HTTP_${response.status}`,
-          details: envelope.error?.details ?? body,
-        },
-      )
+      let message =
+        envelope.error?.message ?? envelope.detail ?? `Request failed (${response.status})`
+      if (
+        envelope.error?.code === 'VALIDATION_ERROR' &&
+        Array.isArray(envelope.error.details) &&
+        envelope.error.details.length > 0
+      ) {
+        const first = envelope.error.details[0] as { msg?: string }
+        if (typeof first.msg === 'string' && first.msg.trim()) {
+          message = first.msg.replace(/^Value error,\s*/i, '')
+        }
+      }
+      throw new ApiError(message, {
+        status: response.status,
+        code: envelope.error?.code ?? `HTTP_${response.status}`,
+        details: envelope.error?.details ?? body,
+      })
     }
 
     return {

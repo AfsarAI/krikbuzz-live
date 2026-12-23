@@ -192,22 +192,24 @@ erDiagram
 
 > Note on enums: prefer `VARCHAR` + PostgreSQL `CHECK` constraints (or SQLAlchemy `native_enum=False`) over native PostgreSQL `ENUM` types so Alembic migrations remain painless when adding values later.
 
-### 3.1 `users`
+### 3.1 `users` *(Implemented — Migration `20261223_0002`)*
 - **Purpose:** Authenticated fans and admins.
-- **Relationships:** 1:N to `predictions`, `chat_messages`, `push_subscriptions`.
+- **Relationships:** Future 1:N to `predictions`, `chat_messages`, `push_subscriptions` (not yet created).
+- **Implemented ORM & migration:** `backend/app/auth/models.py` (`User`), `backend/alembic/versions/20261223_0002_create_users_table.py`.
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|
-| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
-| `email` | `VARCHAR(254)` | NO | — | `UNIQUE`, stored lowercased/trimmed (or `CITEXT` extension) |
-| `name` | `VARCHAR(100)` | NO | — | Trimmed non-empty display name |
-| `password_hash` | `TEXT` | NO | — | Argon2id hash string from `pwdlib` (never serialized!) |
-| `role` | `VARCHAR(16)` | NO | `'fan'` | `CHECK (role IN ('fan', 'admin'))` |
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` (`pk_users`) |
+| `email` | `VARCHAR(254)` | NO | — | `UNIQUE` (`uq_users_email`), `CHECK (email = lower(btrim(email)) AND char_length(email) BETWEEN 3 AND 254)` (`ck_users_email_normalized`) |
+| `name` | `VARCHAR(100)` | NO | — | `CHECK (char_length(btrim(name)) BETWEEN 1 AND 100)` (`ck_users_name_non_empty`) |
+| `password_hash` | `TEXT` | NO | — | Argon2id hash string from `pwdlib[argon2]` (never serialized!) |
+| `role` | `VARCHAR(16)` | NO | `'fan'` | `CHECK (role IN ('fan', 'admin'))` (`ck_users_role_valid`) |
 | `is_active` | `BOOLEAN` | NO | `true` | Allows soft account disable without breaking history |
-| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
-| `updated_at` | `TIMESTAMPTZ` | NO | `now()` | Updated on profile/role change |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | From `TimestampMixin` |
+| `updated_at` | `TIMESTAMPTZ` | NO | `now()` | From `TimestampMixin` (`onupdate=func.now()`) |
 
-- **Indexes:** Unique index on `lower(email)`.
+- **Indexes:** Functional unique index `uq_users_email_lower` on `lower(email)` (defense in depth alongside `uq_users_email` and `ck_users_email_normalized`).
+- **Remaining 9 tables (`matches` through `ai_usage_logs`):** *Planned for subsequent vertical slices.*
 
 ### 3.2 `matches`
 - **Purpose:** Match configuration, live simulator control, and authoritative monotonic `seq` counter.

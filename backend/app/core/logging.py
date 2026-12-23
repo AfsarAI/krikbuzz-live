@@ -12,18 +12,24 @@ from typing import Any
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 
-_REDACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
-    re.compile(r"(token=)[^&\s]+", re.IGNORECASE),
-    re.compile(r"(postgresql\+asyncpg://[^:]+:)[^@]+(@)", re.IGNORECASE),
+_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(token=)[^&\s]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(postgresql\+asyncpg://[^:]+:)[^@]+(@)", re.IGNORECASE), r"\1[REDACTED]\2"),
+    (
+        re.compile(
+            r'(["\']?(?:password|password_hash|jwt_secret)["\']?\s*[:=]\s*["\']?)[^"\',\s}]+',
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
 )
 
 
 def _redact(text: str) -> str:
     sanitized = text
-    sanitized = _REDACTION_PATTERNS[0].sub(r"\1[REDACTED]", sanitized)
-    sanitized = _REDACTION_PATTERNS[1].sub(r"\1[REDACTED]", sanitized)
-    sanitized = _REDACTION_PATTERNS[2].sub(r"\1[REDACTED]\2", sanitized)
+    for pattern, replacement in _REDACTION_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
     return sanitized
 
 

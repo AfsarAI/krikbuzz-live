@@ -2,10 +2,10 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Draft — Architecture Phase Complete (Awaiting Owner Review) |
-| **Last reviewed** | 2026-12-22 |
-| **Scope** | Cross-document audit of `docs/README.md` + `docs/01` through `docs/15` |
-| **Implementation Started?** | **NO** — Zero application code, migrations, Dockerfiles, or deployments created |
+| **Status** | Living Blueprint — Foundation Merged (`main`), M1 Users/Auth/RBAC Implemented (`feat/auth-database`) |
+| **Last reviewed** | 2026-12-23 |
+| **Scope** | Cross-document audit of `docs/README.md` + `docs/01` through `docs/15` (with M1 sync) |
+| **Implementation Started?** | **YES** — Initial Foundation merged (`8cc2704`) + M1 Auth & Users DB on `feat/auth-database` (29/29 Pytest passing) |
 | **Original Sources Modified?** | **NO** — `initial-doc/` untouched |
 
 ---

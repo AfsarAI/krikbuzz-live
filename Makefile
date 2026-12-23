@@ -1,4 +1,4 @@
-.PHONY: help db-up db-down db-logs migrate backend-dev backend-test backend-lint backend-format frontend-dev frontend-check frontend-build api-up check
+.PHONY: help db-up db-down db-logs migrate bootstrap-admin backend-dev backend-test backend-lint backend-format frontend-dev frontend-check frontend-build api-up check
 
 help:
 	@echo "Krikbuzz Live — Developer Commands"
@@ -7,6 +7,7 @@ help:
 	@echo "  make db-logs         Tail PostgreSQL logs"
 	@echo "  make api-up          Build and start db + api via Docker Compose"
 	@echo "  make migrate         Run Alembic migrations to head"
+	@echo "  make bootstrap-admin Provision an admin account (reads ADMIN_EMAIL/ADMIN_PASSWORD or prompts)"
 	@echo "  make backend-dev     Run FastAPI locally with auto-reload"
 	@echo "  make backend-test    Run backend pytest suite"
 	@echo "  make backend-lint    Run Ruff linter and format check"
@@ -30,6 +31,9 @@ api-up:
 migrate:
 	cd backend && uv run alembic upgrade head
 
+bootstrap-admin:
+	cd backend && uv run python scripts/bootstrap_admin.py
+
 backend-dev:
 	cd backend && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
@@ -37,10 +41,10 @@ backend-test:
 	cd backend && uv run pytest
 
 backend-lint:
-	cd backend && uv run ruff check app tests alembic && uv run ruff format --check app tests alembic
+	cd backend && uv run ruff check app tests alembic scripts && uv run ruff format --check app tests alembic scripts
 
 backend-format:
-	cd backend && uv run ruff format app tests alembic
+	cd backend && uv run ruff format app tests alembic scripts
 
 frontend-dev:
 	cd frontend && npm run dev
