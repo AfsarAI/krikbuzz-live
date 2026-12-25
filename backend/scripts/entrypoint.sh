@@ -14,4 +14,5 @@ exec uvicorn app.main:app \
   --workers 1 \
   --ws-ping-interval 20 \
   --ws-ping-timeout 20 \
-  --proxy-headers
+  --proxy-headers \
+  --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"

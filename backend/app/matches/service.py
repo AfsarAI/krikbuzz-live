@@ -366,18 +366,24 @@ async def set_simulator_state(
 async def load_active_innings_context(
     session: AsyncSession,
     match_id: str,
+    *,
+    for_update: bool = False,
 ) -> tuple[Match | None, Innings | None, list[Delivery]]:
     """Load current match, active-cycle innings, and ordered deliveries for that innings."""
-    match = await session.scalar(select(Match).where(Match.id == match_id))
+    match_stmt = select(Match).where(Match.id == match_id)
+    if for_update:
+        match_stmt = match_stmt.with_for_update()
+    match = await session.scalar(match_stmt)
     if match is None:
         return None, None, []
-    innings = await session.scalar(
-        select(Innings).where(
-            Innings.match_id == match.id,
-            Innings.cycle_number == match.current_cycle,
-            Innings.innings_number == match.current_innings_number,
-        )
+    innings_stmt = select(Innings).where(
+        Innings.match_id == match.id,
+        Innings.cycle_number == match.current_cycle,
+        Innings.innings_number == match.current_innings_number,
     )
+    if for_update:
+        innings_stmt = innings_stmt.with_for_update()
+    innings = await session.scalar(innings_stmt)
     if innings is None:
         return match, None, []
     deliveries = list(
@@ -394,15 +400,18 @@ async def record_delivery(
     delivery_input: DeliveryInput,
     *,
     bowled_at: datetime | None = None,
+    expected_cycle: int | None = None,
+    expected_innings: int | None = None,
 ) -> RecordedDeliveryResult:
     """Persist one delivery atomically under a per-match row lock.
 
     Transaction protocol:
     1. Lock `matches` row (`SELECT ... FOR UPDATE`) as the single sequence authority.
-    2. Read active `innings` and current over's `MAX(delivery_in_over)`.
-    3. Run pure deterministic scoring (`apply_delivery`).
-    4. Insert `deliveries` row, flush constraints, update `innings` and `matches.current_seq`.
-    5. Commit atomically — rollback completely on any error so totals never drift.
+    2. Validate optional `(expected_cycle, expected_innings)` match current state.
+    3. Read active `innings` and current over's `MAX(delivery_in_over)`.
+    4. Run pure deterministic scoring (`apply_delivery`).
+    5. Insert `deliveries` row, flush constraints, update `innings` and `matches.current_seq`.
+    6. Commit atomically — rollback completely on any error so totals never drift.
 
     Any future WebSocket fan-out or async commentary task must run strictly AFTER this
     function commits and returns.
@@ -415,6 +424,24 @@ async def record_delivery(
                 code="MATCH_NOT_FOUND",
                 message=f"Match '{match_id}' was not found",
                 status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if expected_cycle is not None and match.current_cycle != expected_cycle:
+            raise AppError(
+                code="STALE_MATCH_CONTEXT",
+                message=(
+                    f"Expected cycle {expected_cycle}, but match '{match_id}' "
+                    f"is on cycle {match.current_cycle}"
+                ),
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        if expected_innings is not None and match.current_innings_number != expected_innings:
+            raise AppError(
+                code="STALE_MATCH_CONTEXT",
+                message=(
+                    f"Expected innings {expected_innings}, but match '{match_id}' "
+                    f"is on innings {match.current_innings_number}"
+                ),
+                status_code=status.HTTP_409_CONFLICT,
             )
 
         innings = await session.scalar(

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from fastapi import status
@@ -14,7 +16,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.database import DatabaseManager
 from app.core.exceptions import AppError
 from app.matches.models import Match
-from app.matches.scoring import DeliveryInput
+from app.matches.scoring import (
+    DeliveryInput,
+    InningsState,
+    ScoringValidationError,
+    validate_delivery_input,
+)
 from app.matches.service import (
     _build_ball_response,
     load_active_innings_context,
@@ -25,7 +32,11 @@ from app.matches.service import (
 )
 from app.realtime.broker import EventBroker
 from app.realtime.events import build_ball_event, build_cycle_started_event
-from app.simulator.generator import generate_next_delivery, reconstruct_play_state
+from app.simulator.generator import (
+    InningsPlayState,
+    generate_next_delivery,
+    reconstruct_play_state,
+)
 from app.simulator.lock import SimulatorLeaderLock
 from app.simulator.roster import get_squad_for_team
 from app.simulator.schemas import SimulatedOutcomeInput, SimulateResponse
@@ -70,14 +81,29 @@ class SimulatorManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._status: dict[str, SimulatorRuntimeStatus] = {}
         self._step_locks: dict[str, asyncio.Lock] = {}
+        self._step_lock_refs: dict[str, int] = {}
         self._started = False
 
-    def _get_step_lock(self, match_id: str) -> asyncio.Lock:
+    @asynccontextmanager
+    async def _acquire_step_lock(self, match_id: str) -> AsyncIterator[None]:
         lock = self._step_locks.get(match_id)
         if lock is None:
             lock = asyncio.Lock()
             self._step_locks[match_id] = lock
-        return lock
+            self._step_lock_refs[match_id] = 1
+        else:
+            self._step_lock_refs[match_id] = self._step_lock_refs.get(match_id, 0) + 1
+        try:
+            async with lock:
+                yield
+        finally:
+            remaining = self._step_lock_refs.get(match_id, 1) - 1
+            if remaining <= 0:
+                self._step_lock_refs.pop(match_id, None)
+                if self._step_locks.get(match_id) is lock:
+                    self._step_locks.pop(match_id, None)
+            else:
+                self._step_lock_refs[match_id] = remaining
 
     def _get_wake_event(self, match_id: str) -> asyncio.Event:
         ev = self._wake_events.get(match_id)
@@ -236,6 +262,63 @@ class SimulatorManager:
             st.is_leader = False
             st.running_task = False
 
+    @staticmethod
+    def _build_delivery_input_from_outcome(
+        outcome: SimulatedOutcomeInput,
+        play_state: InningsPlayState,
+    ) -> DeliveryInput:
+        dismissed = outcome.dismissed_batter
+        if outcome.is_wicket and dismissed is None:
+            dismissed = outcome.batter or play_state.striker
+        return DeliveryInput(
+            batter=outcome.batter or play_state.striker,
+            non_striker=outcome.non_striker or play_state.non_striker,
+            bowler=outcome.bowler or play_state.bowler,
+            batter_runs=outcome.batter_runs,
+            extra_runs=outcome.extra_runs,
+            extras_type=outcome.extras_type,
+            is_wicket=outcome.is_wicket,
+            wicket_type=outcome.wicket_type,
+            dismissed_batter=dismissed,
+            fielder=outcome.fielder,
+            incoming_batter=outcome.incoming_batter or play_state.incoming_batter,
+        )
+
+    def _validate_outcome_for_fresh_innings(
+        self,
+        outcome: SimulatedOutcomeInput,
+        *,
+        match: Match,
+        innings_number: int,
+        batting_team: str,
+        bowling_team: str,
+        target_runs: int | None,
+    ) -> None:
+        batting_squad = get_squad_for_team(batting_team, fallback_prefix="Bat")
+        bowling_squad = get_squad_for_team(bowling_team, fallback_prefix="Bowl")
+        play_state = reconstruct_play_state(
+            [],
+            batting_squad,
+            bowling_squad,
+            innings_number=innings_number,
+            overs_per_innings=match.overs_per_innings,
+            target_runs=target_runs,
+        )
+        candidate = self._build_delivery_input_from_outcome(outcome, play_state)
+        fresh_state = InningsState(
+            innings_number=innings_number,
+            overs_per_innings=match.overs_per_innings,
+            target_runs=target_runs,
+        )
+        try:
+            validate_delivery_input(candidate, fresh_state)
+        except ScoringValidationError as exc:
+            raise AppError(
+                code="INVALID_DELIVERY",
+                message=str(exc),
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ) from exc
+
     async def step_once(
         self,
         match_id: str,
@@ -243,112 +326,158 @@ class SimulatorManager:
         outcome: SimulatedOutcomeInput | None = None,
     ) -> SimulateResponse:
         """Advance the match by exactly one delivery and publish strictly post-commit."""
-        async with self._get_step_lock(match_id):
-            cycle_started_payload: dict[str, object] | None = None
-
-            async with self._db.session_factory() as session:
-                match, innings, deliveries = await load_active_innings_context(session, match_id)
-                if match is None:
-                    raise AppError(
-                        code="MATCH_NOT_FOUND",
-                        message=f"Match '{match_id}' was not found",
-                        status_code=status.HTTP_404_NOT_FOUND,
-                    )
-
-                if match.status == "innings_break":
-                    await start_second_innings(session, match_id)
-                    match, innings, deliveries = await load_active_innings_context(
-                        session, match_id
-                    )
-                elif match.status == "completed":
-                    if not match.is_demo:
-                        raise AppError(
-                            code="MATCH_COMPLETED",
-                            message=f"Match '{match_id}' is already completed",
-                            status_code=status.HTTP_409_CONFLICT,
+        async with self._acquire_step_lock(match_id):
+            for attempt in range(2):
+                try:
+                    async with self._db.session_factory() as session:
+                        match, innings, deliveries = await load_active_innings_context(
+                            session,
+                            match_id,
+                            for_update=True,
                         )
-                    match, _new_innings = await reset_match_cycle(session, match_id)
-                    cycle_started_payload = build_cycle_started_event(
-                        match_id=match.id,
-                        cycle=match.current_cycle,
-                        innings=match.current_innings_number,
-                        seq=match.current_seq,
-                    )
-                    match, innings, deliveries = await load_active_innings_context(
-                        session, match_id
-                    )
+                        if match is None:
+                            raise AppError(
+                                code="MATCH_NOT_FOUND",
+                                message=f"Match '{match_id}' was not found",
+                                status_code=status.HTTP_404_NOT_FOUND,
+                            )
 
-                if match is None or innings is None:
-                    raise AppError(
-                        code="INNINGS_NOT_FOUND",
-                        message=f"No active innings found for match '{match_id}'",
-                        status_code=status.HTTP_409_CONFLICT,
-                    )
+                        if match.status == "innings_break":
+                            if innings is not None and outcome is not None:
+                                self._validate_outcome_for_fresh_innings(
+                                    outcome,
+                                    match=match,
+                                    innings_number=2,
+                                    batting_team=innings.bowling_team,
+                                    bowling_team=innings.batting_team,
+                                    target_runs=innings.total_runs + 1,
+                                )
+                            await start_second_innings(session, match_id)
+                            match, innings, deliveries = await load_active_innings_context(
+                                session,
+                                match_id,
+                                for_update=True,
+                            )
+                        elif match.status == "completed":
+                            if not match.is_demo:
+                                raise AppError(
+                                    code="MATCH_COMPLETED",
+                                    message=f"Match '{match_id}' is already completed",
+                                    status_code=status.HTTP_409_CONFLICT,
+                                )
+                            if outcome is not None:
+                                next_cycle = match.current_cycle + 1
+                                if next_cycle % 2 == 1:
+                                    next_bat, next_bowl = match.team_a, match.team_b
+                                else:
+                                    next_bat, next_bowl = match.team_b, match.team_a
+                                self._validate_outcome_for_fresh_innings(
+                                    outcome,
+                                    match=match,
+                                    innings_number=1,
+                                    batting_team=next_bat,
+                                    bowling_team=next_bowl,
+                                    target_runs=None,
+                                )
+                            match, _new_innings = await reset_match_cycle(session, match_id)
+                            # Publish immediately after reset_match_cycle() commits so a
+                            # follow-up delivery failure cannot drop the cycle_started event.
+                            self._broker.publish(
+                                match_id,
+                                build_cycle_started_event(
+                                    match_id=match.id,
+                                    cycle=match.current_cycle,
+                                    innings=match.current_innings_number,
+                                    seq=match.current_seq,
+                                ),
+                            )
+                            match, innings, deliveries = await load_active_innings_context(
+                                session,
+                                match_id,
+                                for_update=True,
+                            )
 
-                batting_squad = get_squad_for_team(innings.batting_team, fallback_prefix="Bat")
-                bowling_squad = get_squad_for_team(innings.bowling_team, fallback_prefix="Bowl")
-                play_state = reconstruct_play_state(
-                    deliveries,
-                    batting_squad,
-                    bowling_squad,
-                    innings_number=innings.innings_number,
-                    overs_per_innings=match.overs_per_innings,
-                    target_runs=innings.target_runs,
+                        if match is None or innings is None:
+                            raise AppError(
+                                code="INNINGS_NOT_FOUND",
+                                message=f"No active innings found for match '{match_id}'",
+                                status_code=status.HTTP_409_CONFLICT,
+                            )
+
+                        batting_squad = get_squad_for_team(
+                            innings.batting_team, fallback_prefix="Bat"
+                        )
+                        bowling_squad = get_squad_for_team(
+                            innings.bowling_team, fallback_prefix="Bowl"
+                        )
+                        play_state = reconstruct_play_state(
+                            deliveries,
+                            batting_squad,
+                            bowling_squad,
+                            innings_number=innings.innings_number,
+                            overs_per_innings=match.overs_per_innings,
+                            target_runs=innings.target_runs,
+                        )
+
+                        if outcome is not None:
+                            delivery_input = self._build_delivery_input_from_outcome(
+                                outcome, play_state
+                            )
+                        else:
+                            delivery_input = generate_next_delivery(
+                                play_state,
+                                bowling_squad,
+                                rng=self._rng,
+                            )
+
+                        target_runs = innings.target_runs
+                        overs_per_innings = match.overs_per_innings
+                        recorded = await record_delivery(
+                            session,
+                            match_id,
+                            delivery_input,
+                            expected_cycle=innings.cycle_number,
+                            expected_innings=innings.innings_number,
+                        )
+
+                        updated_match = await session.scalar(
+                            select(Match).where(Match.id == match_id)
+                        )
+                        assert updated_match is not None
+                except AppError as exc:
+                    if exc.code == "STALE_MATCH_CONTEXT" and attempt == 0:
+                        logger.info(
+                            "Retrying simulator step for match_id=%s after stale context",
+                            match_id,
+                        )
+                        continue
+                    raise
+
+                # === Publish ball strictly AFTER PostgreSQL commit succeeded ===
+                ws_event = build_ball_event(
+                    recorded.delivery,
+                    target_runs=target_runs,
+                    overs_per_innings=overs_per_innings,
+                    replayed=False,
+                )
+                self._broker.publish(match_id, ws_event)
+
+                return SimulateResponse(
+                    match_id=updated_match.id,
+                    action="step",
+                    simulator_enabled=updated_match.simulator_enabled,
+                    simulator_interval_ms=updated_match.simulator_interval_ms,
+                    status=updated_match.status,
+                    cycle=updated_match.current_cycle,
+                    innings=updated_match.current_innings_number,
+                    current_seq=updated_match.current_seq,
+                    ball=_build_ball_response(recorded.delivery),
                 )
 
-                if outcome is not None:
-                    dismissed = outcome.dismissed_batter
-                    if outcome.is_wicket and dismissed is None:
-                        dismissed = outcome.batter or play_state.striker
-                    delivery_input = DeliveryInput(
-                        batter=outcome.batter or play_state.striker,
-                        non_striker=outcome.non_striker or play_state.non_striker,
-                        bowler=outcome.bowler or play_state.bowler,
-                        batter_runs=outcome.batter_runs,
-                        extra_runs=outcome.extra_runs,
-                        extras_type=outcome.extras_type,
-                        is_wicket=outcome.is_wicket,
-                        wicket_type=outcome.wicket_type,
-                        dismissed_batter=dismissed,
-                        fielder=outcome.fielder,
-                        incoming_batter=outcome.incoming_batter or play_state.incoming_batter,
-                    )
-                else:
-                    delivery_input = generate_next_delivery(
-                        play_state,
-                        bowling_squad,
-                        rng=self._rng,
-                    )
-
-                target_runs = innings.target_runs
-                overs_per_innings = match.overs_per_innings
-                recorded = await record_delivery(session, match_id, delivery_input)
-
-                updated_match = await session.scalar(select(Match).where(Match.id == match_id))
-                assert updated_match is not None
-
-            # === Publish strictly AFTER PostgreSQL commit succeeded ===
-            if cycle_started_payload is not None:
-                self._broker.publish(match_id, cycle_started_payload)
-
-            ws_event = build_ball_event(
-                recorded.delivery,
-                target_runs=target_runs,
-                overs_per_innings=overs_per_innings,
-                replayed=False,
-            )
-            self._broker.publish(match_id, ws_event)
-
-            return SimulateResponse(
-                match_id=updated_match.id,
-                action="step",
-                simulator_enabled=updated_match.simulator_enabled,
-                simulator_interval_ms=updated_match.simulator_interval_ms,
-                status=updated_match.status,
-                cycle=updated_match.current_cycle,
-                innings=updated_match.current_innings_number,
-                current_seq=updated_match.current_seq,
-                ball=_build_ball_response(recorded.delivery),
+            raise AppError(
+                code="STALE_MATCH_CONTEXT",
+                message=f"Match '{match_id}' changed concurrently; please retry",
+                status_code=status.HTTP_409_CONFLICT,
             )
 
     async def execute_action(
@@ -365,6 +494,46 @@ class SimulatorManager:
         """
         if action == "step":
             return await self.step_once(match_id, outcome=outcome)
+
+        if action in ("reset", "reset_cycle"):
+            async with (
+                self._acquire_step_lock(match_id),
+                self._db.session_factory() as session,
+            ):
+                existing = await session.scalar(select(Match).where(Match.id == match_id))
+                if existing is None:
+                    raise AppError(
+                        code="MATCH_NOT_FOUND",
+                        message=f"Match '{match_id}' was not found",
+                        status_code=status.HTTP_404_NOT_FOUND,
+                    )
+                if not existing.is_demo:
+                    raise AppError(
+                        code="RESET_NOT_ALLOWED",
+                        message="Cycle reset is only permitted on demo matches",
+                        status_code=status.HTTP_409_CONFLICT,
+                    )
+                match, _new_innings = await reset_match_cycle(session, match_id)
+                self._broker.publish(
+                    match_id,
+                    build_cycle_started_event(
+                        match_id=match.id,
+                        cycle=match.current_cycle,
+                        innings=match.current_innings_number,
+                        seq=match.current_seq,
+                    ),
+                )
+                self._get_wake_event(match_id).set()
+                return SimulateResponse(
+                    match_id=match.id,
+                    action=action,
+                    simulator_enabled=match.simulator_enabled,
+                    simulator_interval_ms=match.simulator_interval_ms,
+                    status=match.status,
+                    cycle=match.current_cycle,
+                    innings=match.current_innings_number,
+                    current_seq=match.current_seq,
+                )
 
         async with self._db.session_factory() as session:
             if action in ("start", "resume"):
@@ -397,42 +566,6 @@ class SimulatorManager:
 
             if action in ("speed", "set_interval"):
                 match = await set_simulator_state(session, match_id, interval_ms=interval_ms)
-                self._get_wake_event(match_id).set()
-                return SimulateResponse(
-                    match_id=match.id,
-                    action=action,
-                    simulator_enabled=match.simulator_enabled,
-                    simulator_interval_ms=match.simulator_interval_ms,
-                    status=match.status,
-                    cycle=match.current_cycle,
-                    innings=match.current_innings_number,
-                    current_seq=match.current_seq,
-                )
-
-            if action in ("reset", "reset_cycle"):
-                existing = await session.scalar(select(Match).where(Match.id == match_id))
-                if existing is None:
-                    raise AppError(
-                        code="MATCH_NOT_FOUND",
-                        message=f"Match '{match_id}' was not found",
-                        status_code=status.HTTP_404_NOT_FOUND,
-                    )
-                if not existing.is_demo:
-                    raise AppError(
-                        code="RESET_NOT_ALLOWED",
-                        message="Cycle reset is only permitted on demo matches",
-                        status_code=status.HTTP_409_CONFLICT,
-                    )
-                match, _new_innings = await reset_match_cycle(session, match_id)
-                self._broker.publish(
-                    match_id,
-                    build_cycle_started_event(
-                        match_id=match.id,
-                        cycle=match.current_cycle,
-                        innings=match.current_innings_number,
-                        seq=match.current_seq,
-                    ),
-                )
                 self._get_wake_event(match_id).set()
                 return SimulateResponse(
                     match_id=match.id,

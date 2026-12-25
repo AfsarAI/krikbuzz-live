@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Depends, Request
+import json
+import logging
+
+from fastapi import APIRouter, Body, Depends, Path, Request
 
 from app.auth.dependencies import require_admin
 from app.auth.models import User
 from app.simulator.schemas import SimulateRequest, SimulateResponse
 from app.simulator.service import SimulatorManager
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/matches", tags=["simulator"])
 
 
@@ -27,15 +31,30 @@ def get_simulator_manager(request: Request) -> SimulatorManager:
     ),
 )
 async def simulate_match(
-    match_id: str,
+    match_id: str = Path(..., min_length=1, max_length=64),
     request_body: SimulateRequest | None = Body(default=None),
-    _admin: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin),
     simulator: SimulatorManager = Depends(get_simulator_manager),
 ) -> SimulateResponse:
     payload = request_body or SimulateRequest()
-    return await simulator.execute_action(
+    result = await simulator.execute_action(
         match_id,
         action=payload.action,
         interval_ms=payload.interval_ms,
         outcome=payload.outcome,
     )
+    logger.info(
+        "admin_simulate_action %s",
+        json.dumps(
+            {
+                "admin_user_id": str(admin_user.id),
+                "match_id": result.match_id,
+                "action": result.action,
+                "interval_ms": payload.interval_ms,
+                "cycle": result.cycle,
+                "current_seq": result.current_seq,
+            },
+            sort_keys=True,
+        ),
+    )
+    return result

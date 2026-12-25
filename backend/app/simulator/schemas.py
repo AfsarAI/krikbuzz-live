@@ -34,9 +34,9 @@ class SimulatedOutcomeInput(BaseModel):
     extras_type: ExtrasType = "none"
     is_wicket: bool = False
     wicket_type: WicketType | None = None
-    dismissed_batter: str | None = None
-    fielder: str | None = None
-    incoming_batter: str | None = None
+    dismissed_batter: str | None = Field(default=None, min_length=1, max_length=100)
+    fielder: str | None = Field(default=None, min_length=1, max_length=100)
+    incoming_batter: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class SimulateRequest(BaseModel):

@@ -63,17 +63,56 @@ async def ensure_demo_match(
             )
         )
         if has_innings is None:
+            if existing.current_cycle % 2 == 1:
+                cycle_bat, cycle_bowl = existing.team_a, existing.team_b
+            else:
+                cycle_bat, cycle_bowl = existing.team_b, existing.team_a
+            if existing.current_innings_number == 2:
+                batting_team, bowling_team = cycle_bowl, cycle_bat
+            else:
+                batting_team, bowling_team = cycle_bat, cycle_bowl
+            innings_status = (
+                "completed"
+                if existing.status == "completed"
+                or (existing.status == "innings_break" and existing.current_innings_number == 1)
+                else "live"
+            )
+            target_runs = None
+            if existing.current_innings_number == 2:
+                first_innings_runs = await session.scalar(
+                    select(Innings.total_runs).where(
+                        Innings.match_id == existing.id,
+                        Innings.cycle_number == existing.current_cycle,
+                        Innings.innings_number == 1,
+                    )
+                )
+                if first_innings_runs is not None:
+                    target_runs = int(first_innings_runs) + 1
             session.add(
                 Innings(
                     match_id=existing.id,
                     cycle_number=existing.current_cycle,
                     innings_number=existing.current_innings_number,
-                    batting_team=existing.team_a,
-                    bowling_team=existing.team_b,
-                    status="live",
+                    batting_team=batting_team,
+                    bowling_team=bowling_team,
+                    target_runs=target_runs,
+                    status=innings_status,
                 )
             )
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                await session.rollback()
+                orig = exc.orig
+                sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+                if sqlstate != "23505":
+                    raise
+                existing_after_race = await session.scalar(
+                    select(Match).where(Match.id == match_id)
+                )
+                if existing_after_race is not None:
+                    return existing_after_race, False
+                raise
             await session.refresh(existing)
         return existing, False
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import uuid
 
@@ -41,8 +43,13 @@ async def _build_app_or_skip():
 
 
 @pytest.mark.integration
-async def test_simulate_rbac_and_all_control_actions() -> None:
+async def test_simulate_rbac_and_all_control_actions(caplog: pytest.LogCaptureFixture) -> None:
+    root_logger = logging.getLogger()
+    saved_handlers = list(root_logger.handlers)
+    saved_level = root_logger.level
     app = await _build_app_or_skip()
+    if caplog.handler not in root_logger.handlers:
+        root_logger.addHandler(caplog.handler)
     tag = uuid.uuid4().hex[:8]
     demo_id = f"sim-api-{tag}"
     non_demo_id = f"sim-fixed-{tag}"
@@ -55,16 +62,17 @@ async def test_simulate_rbac_and_all_control_actions() -> None:
     try:
         pwd_hash = await PasswordService(memory_cost_kib=16384).hash_password("AdminPass!123")
         async with app.state.db.session_factory() as session:
-            session.add(
-                User(
-                    email=admin_email,
-                    name="Admin User",
-                    password_hash=pwd_hash,
-                    role="admin",
-                    is_active=True,
-                )
+            admin_user = User(
+                email=admin_email,
+                name="Admin User",
+                password_hash=pwd_hash,
+                role="admin",
+                is_active=True,
             )
+            session.add(admin_user)
             await session.commit()
+            await session.refresh(admin_user)
+            admin_user_id = str(admin_user.id)
             await create_match(
                 session,
                 match_id=demo_id,
@@ -108,56 +116,73 @@ async def test_simulate_rbac_and_all_control_actions() -> None:
             )
             admin_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
 
-            # 4. Empty body defaults to step
-            step1 = await client.post(f"/api/matches/{demo_id}/simulate", headers=admin_headers)
-            assert step1.status_code == 200
-            assert step1.json()["action"] == "step"
-            assert step1.json()["current_seq"] == 1
-            assert step1.json()["ball"]["seq"] == 1
-            assert len(published) == 1
+            with caplog.at_level(logging.INFO, logger="app.simulator.router"):
+                # 4. Empty body defaults to step
+                step1 = await client.post(f"/api/matches/{demo_id}/simulate", headers=admin_headers)
+                assert step1.status_code == 200
+                assert step1.json()["action"] == "step"
+                assert step1.json()["current_seq"] == 1
+                assert step1.json()["ball"]["seq"] == 1
+                assert len(published) == 1
 
-            # 5. Deterministic outcome step (wide)
-            step2 = await client.post(
-                f"/api/matches/{demo_id}/simulate",
-                headers=admin_headers,
-                json={"action": "step", "outcome": {"extras_type": "wide", "extra_runs": 1}},
-            )
-            assert step2.status_code == 200
-            assert step2.json()["ball"]["is_legal"] is False
-            assert step2.json()["current_seq"] == 2
+                # 5. Deterministic outcome step (wide)
+                step2 = await client.post(
+                    f"/api/matches/{demo_id}/simulate",
+                    headers=admin_headers,
+                    json={"action": "step", "outcome": {"extras_type": "wide", "extra_runs": 1}},
+                )
+                assert step2.status_code == 200
+                assert step2.json()["ball"]["is_legal"] is False
+                assert step2.json()["current_seq"] == 2
 
-            # 6. start / pause / resume / speed
-            res_start = await client.post(
-                f"/api/matches/{demo_id}/simulate",
-                headers=admin_headers,
-                json={"action": "start"},
-            )
-            assert res_start.status_code == 200
-            assert res_start.json()["simulator_enabled"] is True
+                # 6. start / pause / resume / speed
+                res_start = await client.post(
+                    f"/api/matches/{demo_id}/simulate",
+                    headers=admin_headers,
+                    json={"action": "start"},
+                )
+                assert res_start.status_code == 200
+                assert res_start.json()["simulator_enabled"] is True
 
-            res_pause = await client.post(
-                f"/api/matches/{demo_id}/simulate",
-                headers=admin_headers,
-                json={"action": "pause"},
-            )
-            assert res_pause.status_code == 200
-            assert res_pause.json()["simulator_enabled"] is False
+                res_pause = await client.post(
+                    f"/api/matches/{demo_id}/simulate",
+                    headers=admin_headers,
+                    json={"action": "pause"},
+                )
+                assert res_pause.status_code == 200
+                assert res_pause.json()["simulator_enabled"] is False
 
-            res_resume = await client.post(
-                f"/api/matches/{demo_id}/simulate",
-                headers=admin_headers,
-                json={"action": "resume"},
-            )
-            assert res_resume.status_code == 200
-            assert res_resume.json()["simulator_enabled"] is True
+                res_resume = await client.post(
+                    f"/api/matches/{demo_id}/simulate",
+                    headers=admin_headers,
+                    json={"action": "resume"},
+                )
+                assert res_resume.status_code == 200
+                assert res_resume.json()["simulator_enabled"] is True
 
-            res_speed = await client.post(
-                f"/api/matches/{demo_id}/simulate",
-                headers=admin_headers,
-                json={"action": "speed", "interval_ms": 1500},
+                res_speed = await client.post(
+                    f"/api/matches/{demo_id}/simulate",
+                    headers=admin_headers,
+                    json={"action": "speed", "interval_ms": 1500},
+                )
+                assert res_speed.status_code == 200
+                assert res_speed.json()["simulator_interval_ms"] == 1500
+
+            audit_entries = [
+                json.loads(record.getMessage().removeprefix("admin_simulate_action "))
+                for record in caplog.records
+                if record.name == "app.simulator.router"
+                and record.getMessage().startswith("admin_simulate_action ")
+            ]
+            assert any(
+                entry["admin_user_id"] == admin_user_id
+                and entry["match_id"] == demo_id
+                and entry["action"] == "speed"
+                and entry["interval_ms"] == 1500
+                and entry["cycle"] == 1
+                and entry["current_seq"] == 2
+                for entry in audit_entries
             )
-            assert res_speed.status_code == 200
-            assert res_speed.json()["simulator_interval_ms"] == 1500
 
             # Invalid speed requests -> 422
             assert (
@@ -175,6 +200,28 @@ async def test_simulate_rbac_and_all_control_actions() -> None:
                 )
             ).status_code == 422
 
+            # Overlong fielder (>100 chars) and overlong match_id (>64 chars) -> 422
+            assert (
+                await client.post(
+                    f"/api/matches/{demo_id}/simulate",
+                    headers=admin_headers,
+                    json={
+                        "action": "step",
+                        "outcome": {
+                            "is_wicket": True,
+                            "wicket_type": "caught",
+                            "fielder": "F" * 101,
+                        },
+                    },
+                )
+            ).status_code == 422
+            assert (
+                await client.post(
+                    f"/api/matches/{'m' * 65}/simulate",
+                    headers=admin_headers,
+                )
+            ).status_code == 422
+
             # 7. reset on demo advances cycle and preserves monotonic seq
             res_reset = await client.post(
                 f"/api/matches/{demo_id}/simulate",
@@ -185,7 +232,7 @@ async def test_simulate_rbac_and_all_control_actions() -> None:
             assert res_reset.json()["cycle"] == 2
             assert res_reset.json()["current_seq"] == 2
 
-            # reset on non-demo -> 409; unknown match -> 404
+            # reset on non-demo -> 409; unknown match -> 404 without leaking _step_locks
             assert (
                 await client.post(
                     f"/api/matches/{non_demo_id}/simulate",
@@ -199,9 +246,21 @@ async def test_simulate_rbac_and_all_control_actions() -> None:
                     headers=admin_headers,
                 )
             ).status_code == 404
+            assert (
+                await client.post(
+                    "/api/matches/missing-match-reset/simulate",
+                    headers=admin_headers,
+                    json={"action": "reset"},
+                )
+            ).status_code == 404
+            assert "missing-match" not in app.state.simulator._step_locks
+            assert "missing-match-reset" not in app.state.simulator._step_locks
+            assert demo_id not in app.state.simulator._step_locks
     finally:
         async with app.state.db.session_factory() as session:
             await session.execute(delete(Match).where(Match.id.in_([demo_id, non_demo_id])))
             await session.execute(delete(User).where(User.email.in_([fan_email, admin_email])))
             await session.commit()
         await app.state.db.dispose()
+        root_logger.handlers[:] = saved_handlers
+        root_logger.setLevel(saved_level)
