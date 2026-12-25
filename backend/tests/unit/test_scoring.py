@@ -485,3 +485,31 @@ def test_delivery_after_innings_completed_is_rejected() -> None:
     state = InningsState(innings_number=1, overs_per_innings=1, legal_balls=6)
     with pytest.raises(ScoringValidationError):
         apply_delivery(state, DeliveryInput("A", "B", "P"), seq=7)
+
+
+def test_no_ball_with_byes_charges_only_one_penalty_run_to_bowler() -> None:
+    state = InningsState(innings_number=1, overs_per_innings=2)
+    nb_byes = apply_delivery(
+        state,
+        DeliveryInput("A", "B", "Pacer", batter_runs=0, extras_type="no_ball", extra_runs=5),
+        seq=1,
+    )
+    assert nb_byes.is_legal is False
+    assert nb_byes.total_runs == 5
+    assert nb_byes.runs_conceded_by_bowler == 1
+    assert nb_byes.next_striker == "A"  # boundary bye off no-ball does not cross
+
+    stats = compute_innings_statistics(
+        [_to_record(nb_byes)],
+        batting_team="IND XI",
+        bowling_team="AUS XI",
+        innings_number=1,
+        overs_per_innings=2,
+    )
+    assert stats.scoreboard.runs == 5
+    assert stats.scoreboard.extras.total == 5
+    assert stats.scoreboard.extras.no_balls == 5
+    assert stats.bowlers[0].runs_conceded == 1
+    assert stats.bowlers[0].no_balls == 1
+    assert stats.batters[0].balls_faced == 1
+    assert stats.batters[0].runs == 0

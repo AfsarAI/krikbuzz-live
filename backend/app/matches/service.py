@@ -531,7 +531,7 @@ async def list_balls_since(
     )
     has_more = len(rows) > limit
     page_rows = rows[:limit]
-    history_truncated = earliest_seq is not None and since > 0 and (since + 1) < int(earliest_seq)
+    history_truncated = earliest_seq is not None and (since + 1) < int(earliest_seq)
 
     return BallsListResponse(
         balls=[_build_ball_response(row) for row in page_rows],

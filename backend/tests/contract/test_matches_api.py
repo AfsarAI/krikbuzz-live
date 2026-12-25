@@ -163,6 +163,12 @@ async def test_matches_balls_since_and_scoreboard_contract() -> None:
             assert trunc_res.json()["history_truncated"] is True
             assert trunc_res.json()["earliest_available_seq"] == 3
             assert [b["seq"] for b in trunc_res.json()["balls"]][:2] == [3, 4]
+            trunc_zero = await client.get(f"/api/matches/{match_id}/balls?since=0")
+            assert trunc_zero.status_code == 200
+            assert trunc_zero.json()["history_truncated"] is True
+            trunc_exact = await client.get(f"/api/matches/{match_id}/balls?since=2")
+            assert trunc_exact.status_code == 200
+            assert trunc_exact.json()["history_truncated"] is False
 
             # 7. Error contracts
             assert (await client.get("/api/matches/does-not-exist")).status_code == 404

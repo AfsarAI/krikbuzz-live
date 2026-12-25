@@ -9,9 +9,9 @@ Cricket invariants enforced here:
 - Bowler-credited wickets exclude `run_out`, `obstructing_field`, and `retired_out`.
 - Strike rotates on odd physical runs crossed (with MCC 2022 Law 18.11 on catches) and
   at the end of every completed over.
-- Note on rare no-ball + bye combos: with the current single `extra_runs` column from
-  docs/04-database-design.md, all `extra_runs` on `wide`/`no_ball` deliveries are treated
-  as bowler-conceded extras.
+- Note on no-ball + bye/leg-bye combos: under MCC laws, only the 1-run no-ball penalty
+  plus `batter_runs` are charged to the bowler; additional `extra_runs - 1` stay in team
+  extras (`extras.no_balls` sums raw `extra_runs` to match `SUM(extra_runs)`).
 """
 
 from __future__ import annotations
@@ -289,7 +289,13 @@ def calculate_required_run_rate(
 
 
 def _bowler_runs_for_delivery(*, batter_runs: int, extra_runs: int, extras_type: str) -> int:
-    return batter_runs + (extra_runs if extras_type in BOWLER_EXTRAS_TYPES else 0)
+    if extras_type == "wide":
+        return extra_runs
+    if extras_type == "no_ball":
+        # MCC laws: bowler concedes the 1-run no-ball penalty plus runs off the bat;
+        # any extra_runs beyond 1 represent byes/leg-byes off the no-ball.
+        return batter_runs + 1
+    return batter_runs
 
 
 def _build_event_signature(
@@ -645,7 +651,7 @@ def compute_innings_statistics(
         if ball.extras_type == "wide":
             bw_entry["wides"] += ball.extra_runs
         elif ball.extras_type == "no_ball":
-            bw_entry["no_balls"] += ball.extra_runs
+            bw_entry["no_balls"] += 1
         if ball.is_wicket and ball.wicket_type in BOWLER_WICKET_TYPES:
             bw_entry["wickets"] += 1
 
