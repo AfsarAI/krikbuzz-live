@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchMatchBalls } from '../api/matches'
 import { buildWsUrl } from '../config/env'
-import type { BallEvent, WsServerEvent } from '../types/api'
+import type { BallEvent, BallsListResponse, WsServerEvent } from '../types/api'
 
 export type StreamConnectionState =
   | 'connecting'
@@ -12,6 +12,7 @@ export type StreamConnectionState =
   | 'error'
 
 const MAX_DISPLAY_BALLS = 240
+const MAX_CATCHUP_FOLLOWUP_PASSES = 3
 
 interface UseMatchStreamResult {
   balls: BallEvent[]
@@ -64,13 +65,10 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
   const [state, setState] = useState<StreamState>(() => emptyStreamState(matchId))
   const [manualAttempt, setManualAttempt] = useState<number>(0)
 
-  const lastSeqRef = useRef<number>(0)
+  const contiguousSeqRef = useRef<number>(0)
+  const highestSeqRef = useRef<number>(0)
   const seenSeqsRef = useRef<Set<number>>(new Set())
-  const wsRef = useRef<WebSocket | null>(null)
   const retryAttemptRef = useRef<number>(0)
-  const retryTimerRef = useRef<number | null>(null)
-  const catchupInFlightRef = useRef<boolean>(false)
-  const unmountedRef = useRef<boolean>(false)
   const activeMatchRef = useRef<string>(matchId)
 
   const reconnectNow = useCallback(() => {
@@ -82,15 +80,53 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
     if (!enabled) {
       return
     }
-    unmountedRef.current = false
     if (activeMatchRef.current !== matchId) {
       activeMatchRef.current = matchId
-      lastSeqRef.current = 0
+      contiguousSeqRef.current = 0
+      highestSeqRef.current = 0
       seenSeqsRef.current = new Set()
       retryAttemptRef.current = 0
     }
 
+    let cancelled = false
+    let fatalClose = false
+    let currentSocket: WebSocket | null = null
+    let retryTimer: number | null = null
+    let catchupInFlight = false
+    let catchupPending = false
+    const catchupAbort = new AbortController()
+
+    const pruneSeenSeqs = () => {
+      for (const seq of seenSeqsRef.current) {
+        if (seq <= contiguousSeqRef.current) {
+          seenSeqsRef.current.delete(seq)
+        }
+      }
+    }
+
+    const advanceContiguous = () => {
+      while (seenSeqsRef.current.has(contiguousSeqRef.current + 1)) {
+        contiguousSeqRef.current += 1
+        seenSeqsRef.current.delete(contiguousSeqRef.current)
+      }
+    }
+
+    const hasSeenSeq = (seq: number) =>
+      seq <= contiguousSeqRef.current || seenSeqsRef.current.has(seq)
+
+    const recordSeq = (seq: number) => {
+      if (seq > highestSeqRef.current) {
+        highestSeqRef.current = seq
+      }
+      if (seq <= contiguousSeqRef.current) {
+        return
+      }
+      seenSeqsRef.current.add(seq)
+      advanceContiguous()
+    }
+
     const updateState = (updater: (prev: StreamState) => StreamState) => {
+      if (cancelled) return
       setState((prev) => {
         const base = prev.matchId === matchId ? prev : emptyStreamState(matchId)
         return updater(base)
@@ -98,61 +134,108 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
     }
 
     const clearRetryTimer = () => {
-      if (retryTimerRef.current !== null) {
-        window.clearTimeout(retryTimerRef.current)
-        retryTimerRef.current = null
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
       }
     }
 
     const runGapCatchup = async (fromSeq: number) => {
-      if (catchupInFlightRef.current) return
-      catchupInFlightRef.current = true
+      if (cancelled) return
+      if (catchupInFlight) {
+        catchupPending = true
+        return
+      }
+      catchupInFlight = true
       try {
-        const res = await fetchMatchBalls(matchId, fromSeq, 200)
-        if (unmountedRef.current) return
-        if (res.history_truncated) {
-          updateState((s) => ({ ...s, historyTruncated: true }))
-        }
-        if (res.balls.length > 0) {
-          for (const b of res.balls) {
-            seenSeqsRef.current.add(b.seq)
-            if (b.seq > lastSeqRef.current) {
-              lastSeqRef.current = b.seq
-            }
+        let cursor = fromSeq
+        let followUpPasses = 0
+
+        while (!cancelled && activeMatchRef.current === matchId) {
+          let res: BallsListResponse
+          try {
+            res = await fetchMatchBalls(matchId, cursor, 200, catchupAbort.signal)
+          } catch {
+            // Leave contiguousSeqRef untouched so later gap events or reconnect retry missing seqs.
+            break
           }
-          const latestSeq = lastSeqRef.current
-          updateState((s) => ({
-            ...s,
-            lastSeenSeq: latestSeq,
-            balls: mergeBallsDescending(s.balls, res.balls),
-          }))
+          if (cancelled || activeMatchRef.current !== matchId) return
+
+          if (res.history_truncated) {
+            if (res.earliest_available_seq !== null) {
+              const floor = Math.max(0, res.earliest_available_seq - 1)
+              if (floor > contiguousSeqRef.current) {
+                contiguousSeqRef.current = floor
+                pruneSeenSeqs()
+                advanceContiguous()
+              }
+            }
+            updateState((s) => ({ ...s, historyTruncated: true }))
+          }
+
+          if (res.balls.length > 0) {
+            for (const b of res.balls) {
+              recordSeq(b.seq)
+            }
+            const latestSeq = highestSeqRef.current
+            updateState((s) => ({
+              ...s,
+              lastSeenSeq: latestSeq,
+              balls: mergeBallsDescending(s.balls, res.balls),
+            }))
+          }
+
+          if (res.has_more) {
+            let nextCursor = cursor
+            if (res.balls.length > 0) {
+              nextCursor = Math.max(nextCursor, res.balls[res.balls.length - 1].seq)
+            } else if (res.history_truncated && res.earliest_available_seq !== null) {
+              nextCursor = Math.max(nextCursor, Math.max(0, res.earliest_available_seq - 1))
+            }
+            if (nextCursor <= cursor) {
+              break
+            }
+            cursor = nextCursor
+            continue
+          }
+
+          if (
+            catchupPending &&
+            highestSeqRef.current > contiguousSeqRef.current &&
+            followUpPasses < MAX_CATCHUP_FOLLOWUP_PASSES
+          ) {
+            catchupPending = false
+            followUpPasses += 1
+            cursor = contiguousSeqRef.current
+            continue
+          }
+          break
         }
-      } catch {
-        // Keep current stream active; next reconnect will catch up via since=.
       } finally {
-        catchupInFlightRef.current = false
+        catchupPending = false
+        catchupInFlight = false
       }
     }
 
     const connect = () => {
-      if (unmountedRef.current) return
+      if (cancelled || fatalClose) return
       if (!navigator.onLine) {
         updateState((s) => ({ ...s, connectionState: 'offline' }))
         return
       }
 
       clearRetryTimer()
-      const since = lastSeqRef.current
+      const since = contiguousSeqRef.current
       updateState((s) => ({
         ...s,
         connectionState: retryAttemptRef.current > 0 ? 'reconnecting' : 'connecting',
       }))
       const url = buildWsUrl(`/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`)
       const socket = new WebSocket(url)
-      wsRef.current = socket
+      currentSocket = socket
 
       socket.onopen = () => {
-        if (unmountedRef.current) {
+        if (cancelled || currentSocket !== socket) {
           socket.close()
           return
         }
@@ -160,7 +243,7 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
       }
 
       socket.onmessage = (evt: MessageEvent<string>) => {
-        if (unmountedRef.current) return
+        if (cancelled || currentSocket !== socket) return
         let payload: WsServerEvent
         try {
           payload = JSON.parse(evt.data) as WsServerEvent
@@ -178,12 +261,16 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
         }
 
         if (payload.type === 'error') {
+          const isNotFound = payload.code === 'MATCH_NOT_FOUND'
+          if (isNotFound) {
+            fatalClose = true
+          }
           updateState((s) => ({
             ...s,
             streamError: payload.message,
-            connectionState: payload.code === 'MATCH_NOT_FOUND' ? 'error' : s.connectionState,
+            connectionState: isNotFound ? 'error' : s.connectionState,
           }))
-          if (payload.code === 'MATCH_NOT_FOUND') {
+          if (isNotFound) {
             socket.close(1000)
           }
           return
@@ -191,10 +278,15 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
 
         if (payload.type === 'replay_complete') {
           retryAttemptRef.current = 0
-          if (payload.replayed_through_seq > lastSeqRef.current) {
-            lastSeqRef.current = payload.replayed_through_seq
+          if (payload.replayed_through_seq > contiguousSeqRef.current) {
+            contiguousSeqRef.current = payload.replayed_through_seq
           }
-          const latestSeq = lastSeqRef.current
+          if (payload.replayed_through_seq > highestSeqRef.current) {
+            highestSeqRef.current = payload.replayed_through_seq
+          }
+          pruneSeenSeqs()
+          advanceContiguous()
+          const latestSeq = highestSeqRef.current
           updateState((s) => ({
             ...s,
             historyTruncated: payload.history_truncated,
@@ -210,28 +302,26 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
         }
 
         if (payload.type === 'ball') {
-          if (seenSeqsRef.current.has(payload.seq)) {
+          if (hasSeenSeq(payload.seq)) {
             return
           }
-          const expectedNext = lastSeqRef.current + 1
-          if (lastSeqRef.current > 0 && payload.seq > expectedNext && !payload.replayed) {
-            void runGapCatchup(lastSeqRef.current)
-          }
-          seenSeqsRef.current.add(payload.seq)
-          if (payload.seq > lastSeqRef.current) {
-            lastSeqRef.current = payload.seq
-          }
-          const latestSeq = lastSeqRef.current
+          const expectedNext = contiguousSeqRef.current + 1
+          const shouldCatchup = !payload.replayed && payload.seq > expectedNext
+          recordSeq(payload.seq)
+          const latestSeq = highestSeqRef.current
           updateState((s) => ({
             ...s,
             lastSeenSeq: latestSeq,
             balls: mergeBallsDescending(s.balls, [payload]),
           }))
+          if (shouldCatchup) {
+            void runGapCatchup(contiguousSeqRef.current)
+          }
         }
       }
 
       socket.onerror = () => {
-        if (!unmountedRef.current) {
+        if (!cancelled && currentSocket === socket) {
           updateState((s) => ({
             ...s,
             streamError: 'Live connection interrupted. Retrying automatically.',
@@ -240,10 +330,20 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
       }
 
       socket.onclose = (event: CloseEvent) => {
-        if (unmountedRef.current || wsRef.current !== socket) return
-        wsRef.current = null
-        if (event.code === 4004 || event.code === 4000) {
-          updateState((s) => ({ ...s, connectionState: 'error' }))
+        if (cancelled || currentSocket !== socket) return
+        currentSocket = null
+        if (event.code === 4000 || event.code === 4001 || event.code === 4004) {
+          fatalClose = true
+          updateState((s) => ({
+            ...s,
+            connectionState: 'error',
+            ...(event.code === 4001
+              ? { streamError: event.reason || 'WebSocket authentication failed.' }
+              : {}),
+          }))
+          return
+        }
+        if (fatalClose) {
           return
         }
         if (!navigator.onLine) {
@@ -254,13 +354,14 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
         const attempt = retryAttemptRef.current
         retryAttemptRef.current = Math.min(attempt + 1, 10)
         const delayMs = Math.min(30_000, 500 * 2 ** attempt) + Math.random() * 500
-        retryTimerRef.current = window.setTimeout(connect, delayMs)
+        retryTimer = window.setTimeout(connect, delayMs)
       }
     }
 
     const handleOnline = () => {
+      if (fatalClose) return
       retryAttemptRef.current = 0
-      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+      if (!currentSocket || currentSocket.readyState === WebSocket.CLOSED) {
         connect()
       }
     }
@@ -272,8 +373,9 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
 
     const handleVisibility = () => {
       if (
+        !fatalClose &&
         document.visibilityState === 'visible' &&
-        (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)
+        (!currentSocket || currentSocket.readyState === WebSocket.CLOSED)
       ) {
         retryAttemptRef.current = 0
         connect()
@@ -287,14 +389,15 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
     connect()
 
     return () => {
-      unmountedRef.current = true
+      cancelled = true
+      catchupAbort.abort()
       clearRetryTimer()
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       document.removeEventListener('visibilitychange', handleVisibility)
-      if (wsRef.current) {
-        const sock = wsRef.current
-        wsRef.current = null
+      if (currentSocket) {
+        const sock = currentSocket
+        currentSocket = null
         sock.close(1000)
       }
     }

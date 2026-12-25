@@ -128,12 +128,36 @@ export function MatchCentrePage() {
   const matchExists = matchQuery.isSuccess
   const stream = useMatchStream(id, matchExists)
 
-  // Refresh authoritative REST detail + scoreboard when a new ball or cycle event arrives.
+  const prevConnectionStateRef = useRef<StreamConnectionState>(stream.connectionState)
+
+  // Refresh authoritative REST detail + scoreboard once live (avoid invalidating per replayed ball).
   useEffect(() => {
-    if (!matchExists || stream.lastSeenSeq === 0) return
-    void queryClient.invalidateQueries({ queryKey: ['match', id] })
-    void queryClient.invalidateQueries({ queryKey: ['scoreboard', id] })
-  }, [id, matchExists, queryClient, stream.cycleVersion, stream.lastSeenSeq])
+    const prevState = prevConnectionStateRef.current
+    prevConnectionStateRef.current = stream.connectionState
+
+    if (!matchExists || stream.connectionState !== 'live') return
+    if (stream.lastSeenSeq === 0 && stream.cycleVersion === 0) return
+
+    const invalidate = () => {
+      void queryClient.invalidateQueries({ queryKey: ['match', id] })
+      void queryClient.invalidateQueries({ queryKey: ['scoreboard', id] })
+    }
+
+    if (prevState !== 'live') {
+      invalidate()
+      return
+    }
+
+    const timer = window.setTimeout(invalidate, 300)
+    return () => window.clearTimeout(timer)
+  }, [
+    id,
+    matchExists,
+    queryClient,
+    stream.connectionState,
+    stream.cycleVersion,
+    stream.lastSeenSeq,
+  ])
 
   const match = matchQuery.data ?? null
   const activeInningsTab =
@@ -216,7 +240,9 @@ export function MatchCentrePage() {
           </h1>
           <p className="empty-text">
             {is404
-              ? 'No match with this ID exists in PostgreSQL yet. Run make seed-demo to initialize the canonical demo match.'
+              ? id === 'demo'
+                ? 'No match with this ID exists in PostgreSQL yet. Run make seed-demo to initialize the canonical demo match.'
+                : 'No match with this ID exists in PostgreSQL.'
               : matchQuery.error instanceof Error
                 ? matchQuery.error.message
                 : 'Backend API is unreachable.'}

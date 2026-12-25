@@ -44,6 +44,10 @@ export function AdminPage() {
 
   const triggerSim = async (action: SimulateAction, interval_ms?: number) => {
     if (!token) return
+    const previousSpeedMs = speedMs
+    if (action === 'speed' && interval_ms !== undefined) {
+      setSpeedMs(interval_ms)
+    }
     setSimBusy(true)
     setSimError(null)
     setSimFeedback(null)
@@ -58,6 +62,9 @@ export function AdminPage() {
       setSpeedMs(res.simulator_interval_ms)
       void adminQuery.refetch()
     } catch (err) {
+      if (action === 'speed') {
+        setSpeedMs(previousSpeedMs)
+      }
       setSimError(err instanceof Error ? err.message : 'Simulator request failed.')
     } finally {
       setSimBusy(false)
@@ -211,7 +218,6 @@ export function AdminPage() {
                     disabled={simBusy}
                     onChange={(e) => {
                       const next = Number(e.target.value)
-                      setSpeedMs(next)
                       void triggerSim('speed', next)
                     }}
                   >
