@@ -78,11 +78,11 @@
 - **Alternatives:** Render Free (15m sleep + **30d DB expiry < 40d window!**), Neon Free (180 CU-h > 100 CU-h/mo for 24/7 writer), Railway Free ($5/mo burned by 500 MB RAM alone), Fly.io Free (card + risk of billing > $5), Vercel Hobby (300s WS cap).
 - **Consequences:** (+) Genuine always-on ₹0 infra with 10 TB egress & 40+ day persistence. (−) Card verification required for OCI; A1 halved June 2026 to 2 OCPU / 12 GB + capacity shortages + 7d idle reclamation policy.
 
-### ADR-009: Auth Stack — `pwdlib[argon2]` + `PyJWT` (`HS256` pinned)
+### ADR-009: Auth Stack — `pwdlib[argon2]` + `PyJWT` (`HS256` pinned) *(Implemented — M1)*
 - **Context:** FastAPI security ecosystem updated 2024–2026; `python-jose` has unresolved `CVE-2026-85394`.
-- **Decision:** Use `pwdlib[argon2]` (semaphore-bounded in threadpool) and `PyJWT` (`HS256` pinned, `require: ["exp", "sub", "role"]`). Fresh DB role lookup on admin routes.
-- **Alternatives:** `passlib` + `bcrypt`, `python-jose` (rejected due to CVE & maintenance).
-- **Consequences:** (+) Modern OWASP/FastAPI-aligned security. (−) Argon2id memory tuning needed on 1 GB Micro VM.
+- **Decision (Implemented):** Use `pwdlib[argon2]==0.4.2` (semaphore-bounded in threadpool, tunable `ARGON2_MEMORY_COST_KIB`) and `PyJWT==2.15.1` (`HS256` pinned, `require: ["exp", "sub", "role", "iat"]`), fresh DB lookup on both `get_current_user` and `require_admin`, manual CLI `scripts/bootstrap_admin.py` (no auto-seeded default admin), NIST SP 800-63B password rule (`8–128` chars, non-blank, ≠ email), ephemeral CSPRNG `JWT_SECRET` in dev/test when unset (hard error in staging/prod), and lightweight React `AuthContext` (deferring Zustand until WS stream lands).
+- **Alternatives:** `passlib` + `bcrypt`, `python-jose` (rejected due to CVE & maintenance), auto-seeded default admin (rejected as insecure), Zustand for auth alone (deferred as unnecessary).
+- **Consequences:** (+) Modern OWASP/FastAPI-aligned security, zero hardcoded secrets, zero extra frontend state libraries. (−) Ephemeral dev secrets invalidate tokens on container restart unless `JWT_SECRET` is configured in `.env`.
 
 ### ADR-010: Standard Web Push (`pywebpush` + VAPID) + `vite-plugin-pwa` (`injectManifest`)
 - **Context:** B1 offline scoreboard & B2 wicket alerts at ₹0 with minimal vendor lock-in.

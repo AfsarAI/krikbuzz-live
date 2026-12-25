@@ -31,23 +31,22 @@ flowchart LR
 
 ## 2. Phase-by-Phase Execution Plan (12 Phases)
 
-### Phase 1 — Repository & Infrastructure Foundation
+### Phase 1 — Repository & Infrastructure Foundation *(Local Stack Complete; Cloud Provisioning Pending)*
 - **Priority:** P0 (Blocker) | **Est.:** 2–3 hrs | **Target:** 22 Dec Night
-- **Objectives:** Initialize fresh Git repo (`main`), skeleton monorepo, `.gitignore`, `.env.example`, local Docker Compose (PostgreSQL 16 + optional Redis), FastAPI `GET /api/health` returning `{ "status": "ok" }`, minimal Vite React shell, **provision OCI VM + DuckDNS** early (async wait if A1 capacity retries needed!).
+- **Objectives:** Initialize fresh Git repo (`main`), skeleton monorepo, `.gitignore`, `.env.example`, local Docker Compose (PostgreSQL 16 + FastAPI), `GET /api/health` returning `{ "status": "ok" }`, minimal Vite React shell, **provision OCI VM + DuckDNS** early (async wait if A1 capacity retries needed!).
 - **Dependencies:** Owner approval of `docs/*` + OCI/LLM key setup.
 - **Expected Outputs:** Running local stack, `GET /api/health` = `200`, initial clean commit, cloud account provisioning kicked off.
-- **Acceptance Criteria:** Fresh clone boots PostgreSQL + FastAPI + Vite locally in < 2 min; zero secrets committed.
-- **Relevant Tests:** `T-API-01`.
+- **Status (2026-12-23):** Local stack merged via PR #1 (`8cc2704`). Cloud VM/Caddy provisioning remains *Pending*.
+- **Relevant Tests:** `T-API-01` *(Passed)*.
 - **Risks:** OCI A1 "out of host capacity" → mitigate immediately by starting early and testing AMD Micro fallback.
 
-### Phase 2 — Database Schema & Authentication (10 pts)
+### Phase 2 — Database Schema & Authentication (10 pts) *(M1 Users, Auth & RBAC Implemented; Remaining 9 Tables Pending M2–M6)*
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 22 Dec Night / 23 Dec Morning
-- **Objectives:** SQLAlchemy 2.0 async models for all 10 tables, Alembic initial migration (`0001_initial_schema`), `seed_demo.py` (idempotent `demo` match + env-configured admin), `pwdlib[argon2]` hashing with semaphore, `PyJWT` (`HS256` pinned), `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `get_current_user` & `require_admin`.
+- **Objectives:** SQLAlchemy 2.0 async `users` model + Alembic migration (`20261223_0002`), `scripts/bootstrap_admin.py` (no auto-seeded default admin), `pwdlib[argon2]` hashing with semaphore, `PyJWT` (`HS256` pinned), `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `get_current_user` & `require_admin`, `GET /api/admin/status`, and React `/login`, `/signup`, `/profile`, `/admin` UI. Remaining 9 domain tables (`matches` through `ai_usage_logs`) will be added incrementally alongside their vertical slices.
 - **Dependencies:** Phase 1.
-- **Expected Outputs:** Versioned DB migration, working auth APIs, admin/fan RBAC dependencies.
-- **Acceptance Criteria:** Signup hardcodes `role="fan"`; login returns `{ token, user }`; invalid JWT returns `401`; non-admin fails `require_admin` with `403`.
-- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-05`.
-- **Risks:** Argon2 memory spike on 1 GB Micro VM → semaphore + tunable `memory_cost`.
+- **Status (2026-12-23):** Implemented on `feat/auth-database` with 29/29 Pytest tests passing against live PostgreSQL 16.
+- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-04` *(Passed)*; `T-AUTH-05` *(Passed on `/api/admin/status`; `/simulate` pending M2)*.
+- **Risks:** Argon2 memory spike on 1 GB Micro VM → semaphore + tunable `ARGON2_MEMORY_COST_KIB`.
 
 ### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts)
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 23 Dec Morning

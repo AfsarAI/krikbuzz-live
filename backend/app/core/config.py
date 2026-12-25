@@ -46,9 +46,19 @@ class Settings(BaseSettings):
     db_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
     db_echo: bool = False
 
-    # Reserved for upcoming auth, simulator, AI, and push vertical slices.
+    # Authentication & password hashing
     jwt_secret: str = ""
     jwt_access_token_expire_minutes: int = Field(default=1440, ge=5, le=10080)
+    argon2_memory_cost_kib: int = Field(default=65536, ge=8192, le=262144)
+    argon2_max_concurrency: int = Field(default=2, ge=1, le=16)
+
+    # In-process auth rate limiting (forgiving enough for single-IP test suites)
+    rate_limit_enabled: bool = True
+    auth_signup_rate_limit: int = Field(default=10, ge=1, le=1000)
+    auth_login_rate_limit: int = Field(default=15, ge=1, le=1000)
+    auth_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
+
+    # Reserved for upcoming simulator, AI, and push vertical slices.
     demo_simulator_enabled: bool = False
     demo_simulator_interval_ms: int = Field(default=3000, ge=500, le=10000)
     demo_overs_per_innings: int = Field(default=10, ge=1, le=50)
@@ -85,17 +95,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_guards(self) -> Settings:
-        if self.environment == "production":
+        if self.environment in ("production", "staging"):
             lowered_origins = [origin.strip() for origin in self.cors_origins]
-            if "*" in lowered_origins:
+            if self.environment == "production" and "*" in lowered_origins:
                 raise ValueError("CORS_ORIGINS cannot contain '*' in production")
             if self.jwt_secret:
                 if len(self.jwt_secret) < 32:
-                    raise ValueError("JWT_SECRET must be at least 32 characters in production")
+                    raise ValueError(
+                        f"JWT_SECRET must be at least 32 characters in {self.environment}"
+                    )
                 if any(marker in self.jwt_secret.lower() for marker in _INSECURE_SECRET_MARKERS):
-                    raise ValueError("JWT_SECRET must not contain placeholder text in production")
+                    raise ValueError(
+                        f"JWT_SECRET must not contain placeholder text in {self.environment}"
+                    )
             else:
-                raise ValueError("JWT_SECRET is required in production")
+                raise ValueError(f"JWT_SECRET is required in {self.environment}")
         return self
 
     @property

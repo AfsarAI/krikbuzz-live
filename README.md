@@ -9,12 +9,13 @@
 A real-time, mobile-first cricket match centre powered by WebSockets and AI, engineered for **India AI Open Round 2** *(Full Stack Developer · Build · Solo)*.
 
 <p>
-  <img src="https://img.shields.io/badge/Status-Initial_Foundation_Built-10b981?style=flat-square" alt="Status: Initial Foundation Built" />
+  <img src="https://img.shields.io/badge/Status-M1_Auth_%26_Users_DB-10b981?style=flat-square" alt="Status: M1 Auth and Users Database" />
   <img src="https://img.shields.io/badge/India_AI_Open-Round_2_Build-10b981?style=flat-square" alt="Competition: India AI Open Round 2" />
   <img src="https://img.shields.io/badge/Frontend-React_19_%2B_Vite_%2B_TS-0ea5e9?style=flat-square" alt="Frontend: React 19, Vite, TypeScript" />
   <img src="https://img.shields.io/badge/Backend-FastAPI_%2B_Python_3.12-0ea5e9?style=flat-square" alt="Backend: FastAPI, Python 3.12" />
   <img src="https://img.shields.io/badge/Data-PostgreSQL_16_(Alembic)-0ea5e9?style=flat-square" alt="Database: PostgreSQL 16 and Alembic" />
-  <img src="https://img.shields.io/badge/Domain_Features-Planned-f59e0b?style=flat-square" alt="Domain Features: Planned" />
+  <img src="https://img.shields.io/badge/Auth-Argon2id_%2B_PyJWT_HS256-10b981?style=flat-square" alt="Auth: Argon2id and PyJWT HS256" />
+  <img src="https://img.shields.io/badge/M2--M6-Planned-f59e0b?style=flat-square" alt="M2 through M6: Planned" />
 </p>
 
 <p>
@@ -32,11 +33,11 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
 
 ---
 
-> **Current Phase — Initial Application Foundation (Runnable Locally)**
+> **Current Phase — Foundation Merged + M1 Auth & Users DB (`feat/auth-database`)**
 >
-> The runnable foundation is now implemented on branch `feat/initial-foundation`: **FastAPI backend** (`GET /api/health` and database-backed `GET /api/health/ready`), **PostgreSQL 16 + async SQLAlchemy 2.0 + Alembic baseline migration**, **React 19 + Vite + TypeScript frontend shell** with a live backend/DB connectivity indicator, **Docker Compose**, and **automated tests**.
+> The initial foundation is merged on `main` (`8cc2704`). This milestone adds the **PostgreSQL `users` schema** (`20261223_0002`), **Argon2id + pinned `HS256` JWT authentication** (`POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`), **server-side RBAC** (`GET /api/admin/status`), **auth rate limiting**, **secure CLI admin provisioning** (`backend/scripts/bootstrap_admin.py`), and **React auth UI** (`/login`, `/signup`, `/profile`, `/admin`).
 >
-> Domain features (auth, scoring engine, `demo` ball simulator, WebSocket replay, predictions, chat moderation, AI commentary/Q&A, PWA offline cache, Web Push, and cloud deployment) are **planned and not yet implemented**. See [Current Project Status](#current-project-status) for the exact breakdown.
+> Cricket scoring, the `demo` simulator, WebSocket replay, predictions, chat moderation, AI commentary/Q&A, PWA offline cache, Web Push, and cloud deployment remain **planned and not yet implemented**. See [Current Project Status](#current-project-status).
 
 ---
 
@@ -101,7 +102,7 @@ All capabilities below are **planned** for implementation once the architecture 
 | **ORM & Migrations** | SQLAlchemy 2.0 (async / `asyncpg`), Alembic | Explicit `Mapped[T]` typing, deterministic naming conventions, baseline migration *(Implemented)* |
 | **Database** | PostgreSQL 16 (`postgres:16-alpine` in Docker Compose) | Real ACID DB wired via `DATABASE_URL` and checked by `/api/health/ready` *(Implemented)* |
 | **Realtime & Scale-Out** | Native FastAPI WebSockets (`Starlette` / RFC 6455); **Redis 7 / Valkey** *(optional G1)* | Exact raw JSON `/ws?matchId=<id>&since=<seq>` contract *(Planned)* |
-| **Auth & Security** | `pwdlib[argon2]` (Argon2id), `PyJWT` (`HS256` pinned), `httpx` | Official FastAPI security stack; avoids legacy `passlib` and `python-jose` *(Planned)* |
+| **Auth & Security** | `pwdlib[argon2]` (`0.4.2`, Argon2id), `PyJWT` (`2.15.1`, `HS256` pinned), `email-validator` | Official FastAPI security stack; semaphore-bounded hashing + in-process auth rate limiting *(Implemented)* |
 | **AI Layer** | Provider-agnostic `LLMProvider` adapter: Groq → Gemini Flash-Lite → OpenRouter / CF AI → templates | Decoupled from vendor SDKs; resilient to free-tier 429s and outages *(Planned)* |
 | **Push Notifications** | `pywebpush` + VAPID (RFC 8030) | Zero-cost standards-based browser push without FCM account lock-in *(Planned)* |
 | **Infrastructure** | Docker, Docker Compose *(Implemented locally)*; Caddy 2, CF Pages + OCI VM *(Planned)* | Local `db` + `api` containers live; public hosting Option A vs C pending |
@@ -412,31 +413,37 @@ krikbuzz-live/
 ├── docs/                              # [Exists] 17 architecture & planning docs (Draft)
 │   ├── assets/                        # [Exists] Hero artwork & vector diagrams
 │   └── 01-.. through 16-..            # Complete blueprint (see Documentation table below)
-├── backend/                           # [Exists] FastAPI foundation (Python 3.12 / uv)
+├── backend/                           # [Exists] FastAPI backend (Python 3.12 / uv)
 │   ├── pyproject.toml & uv.lock       # Locked backend dependencies, Ruff & Pytest config
 │   ├── Dockerfile & .dockerignore     # Multi-stage non-root container image
-│   ├── scripts/entrypoint.sh          # Runs `alembic upgrade head` before Uvicorn
-│   ├── alembic.ini & alembic/         # Async SQLAlchemy migration runner + 0001 baseline
+│   ├── scripts/
+│   │   ├── entrypoint.sh              # Runs `alembic upgrade head` before Uvicorn
+│   │   └── bootstrap_admin.py         # Secure CLI admin provisioning (env / getpass)
+│   ├── alembic.ini & alembic/         # Async runner + 0001 baseline + 0002 users table
 │   ├── app/
 │   │   ├── main.py                    # App factory, CORS, request-ID middleware, lifespan
-│   │   ├── models.py                  # Central ORM model registry (exports Base)
-│   │   ├── core/                      # config, database, dependencies, exceptions, logging
+│   │   ├── models.py                  # Central ORM model registry (Base, User)
+│   │   ├── core/                      # config, database, dependencies, exceptions, logging, security, rate_limit
 │   │   ├── health/                    # GET /api/health & GET /api/health/ready
-│   │   └── (auth, matches, scoring, simulator, realtime, predictions, chat, ai, notifications) [Planned]
-│   └── tests/                         # [Exists] unit/, contract/, integration/ Pytest suites
-└── frontend/                          # [Exists] React 19 + Vite 8 + TypeScript shell
+│   │   ├── auth/                      # User model, schemas, service, RBAC deps, /api/auth/*
+│   │   ├── admin/                     # GET /api/admin/status (require_admin RBAC gate)
+│   │   └── (matches, scoring, simulator, realtime, predictions, chat, ai, notifications) [Planned]
+│   └── tests/                         # [Exists] unit/, contract/, integration/ Pytest suites (29 tests)
+└── frontend/                          # [Exists] React 19 + Vite 8 + TypeScript app
     ├── package.json & package-lock.json
     ├── vite.config.ts                 # Dev server on :5173 + `/api` proxy to :8000
     ├── public/favicon.svg             # Custom cricket-ball seam SVG icon
     └── src/
         ├── styles/                    # tokens.css & global.css (dark stadium + emerald palette)
         ├── config/env.ts              # VITE_API_BASE_URL / VITE_WS_BASE_URL loader
-        ├── types/api.ts               # Shared TypeScript API contracts
-        ├── api/                       # Centralized fetch client + health/readiness probes
+        ├── types/api.ts               # Shared TypeScript API & auth contracts
+        ├── lib/navigation.ts          # Safe relative `?next=` redirect sanitizer
+        ├── api/                       # Centralized fetch client + health & auth modules
+        ├── context/AuthContext.tsx    # Lightweight Bearer JWT session & /api/auth/me revalidation
         ├── hooks/useBackendHealth.ts  # TanStack Query live connectivity hook
         ├── data/roadmap.ts            # Honest Live vs Planned module & API contract specs
-        ├── components/                # Layout, StatusPill, ErrorBoundary
-        └── pages/                     # Home, MatchCentre, FeaturePreview, SystemStatus, NotFound
+        ├── components/                # Layout, StatusPill, ProtectedRoute, ErrorBoundary
+        └── pages/                     # Home, MatchCentre, Login, Signup, Profile, Admin, SystemStatus, FeaturePreview, NotFound
 ```
 
 ---
@@ -453,7 +460,8 @@ krikbuzz-live/
 
 ```bash
 cp .env.example .env
-# Edit .env if you want custom database credentials or CORS origins.
+# Generate a persistent signing secret (required >= 32 chars in staging/production):
+# openssl rand -hex 32
 ```
 
 ### 2. Start PostgreSQL and API with Docker Compose
@@ -470,7 +478,20 @@ curl http://127.0.0.1:8000/api/health/ready
 
 Interactive OpenAPI docs are available at `http://localhost:8000/docs` (ReDoc at `/redoc`).
 
-### 3. Run backend locally (hot reload)
+### 3. Provision an administrator account (optional, manual)
+
+No default admin is auto-seeded. Provision one securely via env vars or interactive `getpass`:
+
+```bash
+# Local (interactive prompt or ADMIN_EMAIL/ADMIN_PASSWORD env vars)
+make bootstrap-admin
+
+# Or inside Docker Compose
+ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='your-strong-password' \
+  docker compose exec -e ADMIN_EMAIL -e ADMIN_PASSWORD api python scripts/bootstrap_admin.py
+```
+
+### 4. Run backend locally (hot reload)
 
 ```bash
 docker compose up -d db
@@ -480,7 +501,7 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-### 4. Run frontend locally
+### 5. Run frontend locally
 
 ```bash
 cd frontend
@@ -491,24 +512,24 @@ VITE_API_BASE_URL=http://localhost:8000 npm run dev
 # npm run dev
 ```
 
-Open `http://localhost:5173`. Navigate to `/system` to inspect live JSON payloads, database latency, and the active Alembic revision.
+Open `http://localhost:5173`. Use `/signup`, `/login`, `/profile`, `/admin`, and `/system` to exercise live auth, RBAC, and health checks.
 
-### 5. Database migrations
+### 6. Database migrations
 
 ```bash
 cd backend
-uv run alembic current          # Check applied revision
+uv run alembic current          # Check applied revision (20261223_0002 head)
 uv run alembic upgrade head     # Apply migrations
-uv run alembic downgrade base   # Verify rollback (baseline only today)
+uv run alembic downgrade 20261223_0001  # Verify users migration rollback
 ```
 
-### 6. Lint, test, and build checks
+### 7. Lint, test, and build checks
 
 ```bash
 # Backend
 cd backend
-uv run ruff check app tests alembic
-uv run ruff format --check app tests alembic
+uv run ruff check app tests alembic scripts
+uv run ruff format --check app tests alembic scripts
 uv run pytest -v
 
 # Frontend
@@ -518,7 +539,7 @@ npm run lint
 npm run build
 ```
 
-You can also use the root `Makefile` shortcuts (`make db-up`, `make api-up`, `make migrate`, `make backend-test`, `make backend-lint`, `make frontend-check`, `make check`).
+You can also use the root `Makefile` shortcuts (`make db-up`, `make api-up`, `make migrate`, `make bootstrap-admin`, `make backend-test`, `make backend-lint`, `make frontend-check`, `make check`).
 
 ---
 
@@ -563,14 +584,14 @@ The Round 2 rules require keeping the live link running from submission through 
 Planned 12-phase execution sequence from [`docs/12-development-roadmap.md`](docs/12-development-roadmap.md):
 
 - [x] Initial repository analysis and foundation blueprint
-- [ ] **Phase 1 (Partially complete):** Local Docker Compose (`db` + `api`), `.env.example`, `.gitignore`, FastAPI health/readiness, Alembic baseline, and React shell are implemented; cloud VM + Caddy provisioning pending
-- [ ] Database domain schema (10 tables), migrations, and authentication (RBAC)
-- [ ] Deterministic cricket scoring engine and read APIs
-- [ ] Looping `demo` ball simulator and admin control endpoint
-- [ ] WebSocket hub, gap-free replay, and early live deployment
-- [ ] Over-run predictions, atomic settlement, and live leaderboard
-- [ ] Fan chat, `5 / 10s` rate limiting, and 2-layer moderation (`HTTP 422`)
-- [ ] AI commentary worker, grounded *Ask the Match*, and G2 summary
+- [x] **M1 Authentication, Users DB & RBAC (`feat/auth-database`):** `users` table (`20261223_0002`), Argon2id + pinned `HS256` JWT, signup/login/me, rate limiting, `bootstrap_admin.py`, `GET /api/admin/status`, and React auth flows
+- [ ] **Phase 1 (Partially complete):** Local Docker Compose (`db` + `api`), `.env.example`, `.gitignore`, health/readiness, and React shell merged on `main` (`8cc2704`); cloud VM + Caddy provisioning pending
+- [ ] Remaining domain tables (`matches`, `innings`, `deliveries`, `predictions`, `chat_messages`, etc.), deterministic cricket scoring engine, and read APIs (`M2`)
+- [ ] Looping `demo` ball simulator and admin control endpoint (`POST /api/matches/:id/simulate`)
+- [ ] WebSocket hub, gap-free replay, and early live deployment (`M3`)
+- [ ] Over-run predictions, atomic settlement, and live leaderboard (`M4`)
+- [ ] Fan chat, `5 / 10s` rate limiting, and 2-layer moderation (`M5`)
+- [ ] AI commentary worker, grounded *Ask the Match*, and G2 summary (`M6`)
 - [ ] Full frontend feature integration, PWA offline scoreboard (B1), Web Push alerts (B2), and optional Redis G1
 - [ ] Full evaluation testing, 50-client live WS verification, final deployment, and walkthrough prep
 
@@ -633,21 +654,20 @@ The challenge evaluates building an always-live, mobile-first cricket match cent
 
 ## Current Project Status
 
-**Current phase: Initial Application Foundation (Local Stack Runnable)**
+**Current phase: Foundation Merged + M1 Auth & Users DB (`feat/auth-database`)**
 
 - **Implemented:**
-  - Root tooling: `.gitignore`, `.env.example`, `docker-compose.yml`, `Makefile`.
-  - Backend foundation (`backend/`): FastAPI app factory, Pydantic Settings config, structured JSON logging with redaction and `X-Request-ID`, centralized error envelope (`detail` + `error`), CORS middleware, async SQLAlchemy 2.0 `Base` & `DatabaseManager`, Alembic async runner with baseline revision `20261223_0001`, multi-stage non-root `Dockerfile`, `GET /api/health` (`{"status":"ok"}`), and DB-backed `GET /api/health/ready`.
-  - Frontend foundation (`frontend/`): React 19 + Vite 8 + TypeScript shell using Vanilla CSS design tokens, React Router, TanStack Query, centralized API client, responsive top/bottom navigation, live `StatusPill` and `/system` diagnostics page, honest `/matches/demo` shell, and API-contract preview routes.
+  - Foundation (merged on `main` at `8cc2704`): `.gitignore`, `.env.example`, `docker-compose.yml`, `Makefile`, FastAPI app factory, structured JSON logs, centralized error envelope, CORS, async SQLAlchemy 2.0 `Base`, Alembic baseline `20261223_0001`, `/api/health`, `/api/health/ready`, React 19 + Vite shell with live connectivity indicator and `/system`.
+  - M1 Auth & Users DB (`feat/auth-database`): `users` ORM model + migration `20261223_0002` (DB-enforced lowercase/trimmed email, unique email + functional index, `CHECK` constraints for role/name/email), `pwdlib[argon2]` semaphore-bounded hashing, pinned `HS256` `PyJWT`, in-process auth rate limiting, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/admin/status` (`require_admin` fresh DB lookup), `backend/scripts/bootstrap_admin.py`, and React `/login`, `/signup`, `/profile`, `/admin` UI via `AuthContext` (`localStorage` Bearer token revalidated via `/api/auth/me`).
 - **Tested and passing:**
-  - Backend: Ruff lint & format check, 15 Pytest tests (unit, contract, and live PostgreSQL 16 integration).
-  - Database & Docker: `alembic upgrade head` → `downgrade base` → `upgrade head`; `docker compose up -d --build db api` healthy containers.
-  - Frontend: `npm run typecheck`, `npm run lint`, `npm run build` (`vite build`).
+  - Backend: Ruff lint & format check (`34` files clean), **29/29 Pytest tests** (0 warnings), including real PostgreSQL 16 constraint, concurrent duplicate-signup race, RBAC revocation, and readiness tests.
+  - Database & Docker: `alembic upgrade head` → `downgrade 20261223_0001` → `upgrade head`; `docker compose up -d --build api` healthy at `20261223_0002`; live `curl` + `psql` + `bootstrap_admin.py` smoke checks passed with zero leaked secrets in API logs.
+  - Frontend: `npm run typecheck`, `npm run lint`, and `npm run build` passed.
 - **Partially implemented:**
   - Phase 1 roadmap (local foundation complete; cloud VM / Caddy / Cloudflare Pages deployment not started).
 - **Planned / Not started:**
-  - Domain ORM tables (users, matches, innings, deliveries, predictions, chat, summaries, push, AI tables), authentication & RBAC, scoring engine, `demo` ball simulator, WebSocket hub & replay, predictions/leaderboard, moderated chat, AI commentary/Ask/summary, PWA/offline cache, Web Push, Redis Pub/Sub G1, CI workflows, and public hosting.
-- **Recommended next phase:** Implement **Vertical Slice 1 — Domain Schema, Auth/RBAC (`M1`), Seeded `demo` Match & Deterministic Scoring Engine (`M2`)**, followed immediately by the looping simulator and WebSocket replay hub (`M3`).
+  - Remaining 9 tables (`matches` through `ai_usage_logs`), scoring engine, `demo` ball simulator, WebSocket hub & replay, predictions/leaderboard, moderated chat, AI commentary/Ask/summary, PWA/offline cache, Web Push, Redis Pub/Sub G1, CI workflows, and public hosting.
+- **Recommended next phase:** Implement **M2 — Match/Innings/Deliveries Schema, Deterministic Scoring Engine & Looping `demo` Simulator**, followed immediately by **M3 — Native WebSocket Hub & Replay**.
 
 Key open decisions requiring owner approval (full list in [`docs/15-architecture-decision-records.md`](docs/15-architecture-decision-records.md)):
 1. Submission deadline confirmation (`26 Dec` vs `27 Dec 2026`).

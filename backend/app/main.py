@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -12,20 +13,46 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app.admin.router import router as admin_router
+from app.auth.router import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.core.rate_limit import SlidingWindowRateLimiter
+from app.core.security import PasswordService
 from app.health.router import router as health_router
 
 logger = logging.getLogger(__name__)
 
 
-def _create_lifespan(settings: Settings, db_manager: DatabaseManager):
+def _resolve_jwt_secret(settings: Settings) -> str:
+    if settings.jwt_secret:
+        return settings.jwt_secret
+    # Production/staging reject blank secrets in Settings validation.
+    # In dev/test, generate a CSPRNG secret per process rather than hardcoding a weak value.
+    logger.warning(
+        "JWT_SECRET is not set (environment=%s); generated an ephemeral random secret "
+        "for this process. Set JWT_SECRET in .env to persist sessions across restarts.",
+        settings.environment,
+    )
+    return secrets.token_hex(32)
+
+
+def _create_lifespan(
+    settings: Settings,
+    db_manager: DatabaseManager,
+    password_service: PasswordService,
+    rate_limiter: SlidingWindowRateLimiter,
+    jwt_secret: str,
+):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings
         app.state.db = db_manager
+        app.state.password_service = password_service
+        app.state.rate_limiter = rate_limiter
+        app.state.jwt_secret = jwt_secret
         logger.info(
             "Starting %s v%s (environment=%s)",
             settings.app_name,
@@ -59,6 +86,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(resolved_settings.log_level)
 
     db_manager = DatabaseManager(resolved_settings)
+    password_service = PasswordService(
+        memory_cost_kib=resolved_settings.argon2_memory_cost_kib,
+        max_concurrency=resolved_settings.argon2_max_concurrency,
+    )
+    rate_limiter = SlidingWindowRateLimiter()
+    jwt_secret = _resolve_jwt_secret(resolved_settings)
 
     docs_url = "/docs" if resolved_settings.enable_docs else None
     redoc_url = "/redoc" if resolved_settings.enable_docs else None
@@ -68,18 +101,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title=resolved_settings.app_name,
         version=__version__,
         description=(
-            "Modular backend foundation for Krikbuzz Live — a real-time cricket match centre "
-            "with deterministic scoring, gap-free WebSocket replay, fan engagement, and AI."
+            "Modular backend for Krikbuzz Live — a real-time cricket match centre "
+            "with authentication, RBAC, deterministic scoring, WebSocket replay, and AI."
         ),
         docs_url=docs_url,
         redoc_url=redoc_url,
         openapi_url=openapi_url,
-        lifespan=_create_lifespan(resolved_settings, db_manager),
+        lifespan=_create_lifespan(
+            resolved_settings,
+            db_manager,
+            password_service,
+            rate_limiter,
+            jwt_secret,
+        ),
     )
 
     # Pre-populate state for direct ASGI invocations where lifespan may be bypassed in tests.
     application.state.settings = resolved_settings
     application.state.db = db_manager
+    application.state.password_service = password_service
+    application.state.rate_limiter = rate_limiter
+    application.state.jwt_secret = jwt_secret
 
     application.add_middleware(
         CORSMiddleware,
@@ -111,8 +153,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(application)
 
-    # Domain routers — register future vertical slices here:
-    # application.include_router(auth_router)          # /api/auth/*
+    # Implemented routers
+    application.include_router(health_router)
+    application.include_router(auth_router)
+    application.include_router(admin_router)
+
+    # Planned future vertical slices:
     # application.include_router(matches_router)       # /api/matches/*
     # application.include_router(simulator_router)     # /api/matches/:id/simulate
     # application.include_router(realtime_router)      # WS /ws
@@ -120,7 +166,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # application.include_router(chat_router)          # /api/matches/:id/chat
     # application.include_router(ai_router)            # /api/matches/:id/ask
     # application.include_router(notifications_router) # /api/push/*
-    application.include_router(health_router)
 
     return application
 

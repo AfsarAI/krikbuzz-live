@@ -25,54 +25,57 @@
 
 ## 2. Authentication & Password Security
 
-### 2.1 Password Hashing (`pwdlib[argon2]`)
-- Algorithm: **Argon2id** (RFC 9106) via `pwdlib.PasswordHash.recommended()` (default: `time_cost=3`, `memory_cost=65536` KiB, `parallelism=4`).
-- On 1 GB RAM fallback VM (AMD Micro): tune down to `memory_cost=32768` (32 MiB) **and** gate concurrent hashing/verification with an `asyncio.Semaphore(2)` executed in `anyio.to_thread.run_sync` so Argon2 never blocks the asyncio WebSocket event loop OR triggers Linux OOM killer!
-- Never log plaintext passwords, never return `password_hash` in any Pydantic response schema (separate `UserORM` from `UserPublic`).
-- Timing-attack mitigation on login: if email is not found, still execute a dummy `verify()` against a precomputed constant Argon2id hash before returning `401`.
+### 2.1 Password Hashing (`pwdlib[argon2]`) *(Implemented — M1)*
+- Library: **`pwdlib==0.4.2`** (`argon2-cffi==25.1.0`) configured via `PasswordService` in `backend/app/core/security.py`.
+- Algorithm: **Argon2id** (RFC 9106) with default `time_cost=3`, `memory_cost=65536` KiB (configurable via `ARGON2_MEMORY_COST_KIB`), `parallelism=4`.
+- Hashing and verification run inside `anyio.to_thread.run_sync(...)` gated by `asyncio.Semaphore(ARGON2_MAX_CONCURRENCY)` (default `2`) so Argon2 never blocks the event loop or spikes RAM on small VMs.
+- `verify_and_update()` is used during login to support transparent parameter upgrades.
+- Never log plaintext passwords or hashes (`JsonLogFormatter` redacts `password`, `password_hash`, `jwt_secret`, `Bearer ...`, `token=`, and DSN passwords); `User.__repr__` and `UserPublic` omit `password_hash`.
+- Timing-attack mitigation on login: when an email is not found, `verify_dummy()` executes a real Argon2id verify before returning generic `401 Invalid email or password`.
 
-### 2.2 Bearer JWT Tokens (`PyJWT`)
-- Library: **`PyJWT`** (NOT `python-jose`, which carries unresolved `CVE-2026-85394`).
-- Algorithm: **`HS256` explicitly pinned** on both `encode()` and `decode(token, secret, algorithms=["HS256"], options={"require": ["exp", "sub", "role"]})`.
-- Signing secret: `JWT_SECRET` ≥ 256 bits entropy (`openssl rand -hex 32`). Application **refuses to boot** in `production` if `JWT_SECRET` is missing, shorter than 32 chars, or matches a placeholder value!
+### 2.2 Bearer JWT Tokens (`PyJWT`) *(Implemented — M1)*
+- Library: **`PyJWT==2.15.1`** (NOT `python-jose`).
+- Algorithm: **`HS256` explicitly pinned** on `encode()` and `decode(token, secret, algorithms=["HS256"], options={"require": ["exp", "sub", "role", "iat"]})`.
+- Signing secret: `JWT_SECRET` ≥ 32 chars with no placeholder markers is **required to boot** in `staging` and `production`. In local `development`/`test`, if blank, `_resolve_jwt_secret()` generates a per-process CSPRNG secret (`secrets.token_hex(32)`) and logs a warning (never falls back to a hardcoded weak string).
 - Claims: `{ "sub": "<user_uuid>", "role": "fan|admin", "iat": <ts>, "exp": <ts>, "jti": "<uuid>" }`.
-- **Fresh role lookup on privileged routes:** `require_admin` loads the user from DB (checking `is_active=True` AND `user.role == 'admin'`) so revoking/deactivating an admin takes effect immediately even before JWT expiry!
-- **Expiry Decision:** Official contract returns `{ "token", "user" }` with no refresh endpoint. Default `JWT_ACCESS_TOKEN_EXPIRE_MINUTES = 1440` (24h) for smooth evaluator/live sessions; configurable to `60` min with optional refresh endpoint for stricter production hardening.
-- **Browser Storage Trade-off (`localStorage` vs `HttpOnly` cookie):** Because Option A hosts frontend on `*.pages.dev` and API on `*.duckdns.org` (cross-site!), `SameSite=Lax` cookies aren't sent on cross-site `fetch`, and the required API contract expects **Bearer tokens** anyway. Therefore we use Bearer JWT stored in `localStorage` (mitigated strictly by zero `dangerouslySetInnerHTML`, strict Content Security Policy header on Cloudflare Pages, and zero third-party ad/analytics scripts!). *Option C (same-origin Caddy) makes HttpOnly cookie upgrades possible in the future.*
+- **Fresh DB lookup on every authenticated request:** `get_current_user` uses `HTTPBearer(auto_error=False)` (deterministic `401` + `WWW-Authenticate: Bearer`) and reloads the user row checking `is_active=True`; `require_admin` verifies `user.role == "admin"` on that freshly loaded DB row so revocations/deactivations take effect immediately even before token expiry.
+- **Expiry:** Default `JWT_ACCESS_TOKEN_EXPIRE_MINUTES = 1440` (24h), configurable via env (`5..10080`).
+- **Browser Storage Trade-off (`localStorage` vs `HttpOnly` cookie):** Because the official contract expects Bearer tokens and planned Option A deploys frontend/API cross-site, the React `AuthContext` stores **only** the JWT string in `localStorage` (`krikbuzz_auth_token`) and revalidates the user profile from `GET /api/auth/me` on mount (clearing on `401`). Mitigations: zero `dangerouslySetInnerHTML`, React auto-escaping, safe relative `?next=` redirect sanitization (`sanitizeNextPath`), and CSP headers planned at edge.
 
 ---
 
-## 3. Role-Based Authorization (RBAC)
+## 3. Role-Based Authorization (RBAC) *(Implemented — M1)*
 
-- **Roles:** `fan` (default on signup), `admin` (provisioned **only** by seed script reading `ADMIN_EMAIL` / `ADMIN_PASSWORD` env vars, never via public API).
-- **Endpoint Enforcement:** FastAPI dependencies (`Depends(get_current_user)`, `Depends(require_admin)`) execute on the server before route handlers run.
-- **Explicit Matrix:**
-  - `POST /api/matches/:id/simulate` → `require_admin` (`401` unauth, `403` fan).
-  - `GET /api/admin/metrics` → `require_admin`.
-  - `POST /api/matches/:id/predictions`, `POST /api/matches/:id/chat`, `POST /api/push/subscribe` → `get_current_user`.
-  - Public reads (`health`, `matches`, `balls`, `leaderboard`, `scoreboard`, `summaries`, `ask` w/ IP limit) → public.
-- **Frontend `/admin` route hiding is purely UX — never security.**
+- **Roles:** `fan` (unconditionally hardcoded on public `POST /api/auth/signup`), `admin` (provisioned **exclusively** via manual CLI `backend/scripts/bootstrap_admin.py` reading `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` from env or interactive `getpass`; zero auto-seeded default admin and zero CLI password args).
+- **Endpoint Enforcement:** FastAPI dependencies (`get_current_user`, `optional_user`, `require_admin`) in `backend/app/auth/dependencies.py`.
+- **Current vs Planned Matrix:**
+  - `GET /api/admin/status` *(Implemented)* → `require_admin` (`401` unauth, `403` fan, `200` admin).
+  - `GET /api/auth/me` *(Implemented)* → `get_current_user` (`401` unauth/invalid/expired/disabled).
+  - `POST /api/matches/:id/simulate`, `GET /api/admin/metrics` *(Planned)* → `require_admin`.
+  - `POST /api/matches/:id/predictions`, `POST /api/matches/:id/chat`, `POST /api/push/subscribe` *(Planned)* → `get_current_user`.
+  - Public reads (`health`, `health/ready`, future `matches`/`balls`/`leaderboard`/`scoreboard`/`summaries`/`ask`).
+- **Frontend `/admin` visibility and `ProtectedRoute` are purely UX — never security.**
 
 ---
 
 ## 4. API & Input Hardening
 
-- **CORS Allowlist:** Explicit list from `CORS_ORIGINS` (e.g., `["https://krikbuzz-live.pages.dev"]` in prod, `http://localhost:5173` in dev). **Never** use `allow_origins=["*"]` with `allow_credentials=True`!
-- **Input Validation:** Strict Pydantic v2 field bounds on every endpoint (`email`, `password` 8–128 chars, `name` 1–100 chars, `chat.text` 1–500 chars, `ask.question` 1–400 chars, `since` ≥ 0, `limit` ≤ 500, `bucket` literal `'0-5'|'6-10'|'11+'`).
+- **CORS Allowlist:** Explicit list from `CORS_ORIGINS` (e.g., `["https://krikbuzz-live.pages.dev"]` in prod, `http://localhost:5173,http://127.0.0.1:5173` in dev). `allow_credentials` is disabled automatically if `*` is present; `*` is forbidden in `production`.
+- **Input Validation:** Strict Pydantic v2 field bounds on auth (`email` normalized via `email-validator`, `password` 8–128 non-blank chars and ≠ email on signup per NIST SP 800-63B, `name` 1–100 chars trimmed with control chars rejected); future slice limits documented in Doc `05`.
 - **SQL Injection Prevention:** 100% SQLAlchemy bound parameters (`:param`); zero f-string SQL; LLM never generates SQL.
-- **XSS Prevention:** React auto-escapes text nodes; zero `dangerouslySetInnerHTML`; strip/reject control chars; Caddy & CF Pages set `Content-Security-Policy` (`default-src 'self'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`.
+- **XSS Prevention:** React auto-escapes text nodes; zero `dangerouslySetInnerHTML`; strip/reject control chars; Caddy & CF Pages security headers planned for deployment.
 - **Rate Limiting Matrix:**
 
-| Endpoint | Limit | Key | Status on Exceed |
-|---|---|---|---|
-| `POST /api/matches/:id/chat` | **5 msgs / 10 sec** *(required M5)* | `(user_id, match_id)` | `429` + `Retry-After` |
-| `POST /api/auth/login` | 10 / min | `ip` | `429` |
-| `POST /api/auth/signup` | 5 / min | `ip` | `429` |
-| `POST /api/matches/:id/ask` | 10 / min (anon), 20 / min (auth) | `ip` or `user_id` | `429` |
-| `POST /api/matches/:id/predictions` | 20 / min | `user_id` | `429` |
-| `WS /ws` concurrent connections | **100 per IP** *(high enough for 50-client eval test from 1 IP!)* | `ip` | Close `4029` |
+| Endpoint | Limit | Key | Status on Exceed | Status |
+|---|---|---|---|---|
+| `POST /api/auth/login` | `15 / 60s` *(configurable `AUTH_LOGIN_RATE_LIMIT`, forgiving for single-IP test suites)* | `ip` | `429` + `Retry-After` | **Implemented (in-process)** |
+| `POST /api/auth/signup` | `10 / 60s` *(configurable `AUTH_SIGNUP_RATE_LIMIT`)* | `ip` | `429` + `Retry-After` | **Implemented (in-process)** |
+| `POST /api/matches/:id/chat` | **5 msgs / 10 sec** *(required M5)* | `(user_id, match_id)` | `429` + `Retry-After` | Planned |
+| `POST /api/matches/:id/ask` | 10 / min (anon), 20 / min (auth) | `ip` or `user_id` | `429` | Planned |
+| `POST /api/matches/:id/predictions` | 20 / min | `user_id` | `429` | Planned |
+| `WS /ws` concurrent connections | **100 per IP** *(eval-safe)* | `ip` | Close `4029` | Planned |
 
-> **Important Eval Safeguard:** Ensure the WebSocket per-IP cap is **≥ 100** (NOT 5 or 10!) and REST rate limits on `GET /api/matches/:id/balls` are generous (e.g., 120/min/IP) because the automated test suite runs all **50 clients from a single evaluator IP address!** Also honor `X-Forwarded-For` **only** from the trusted Caddy proxy IP (`--forwarded-allow-ips`).
+> **Important Note:** In-process rate limiting (`SlidingWindowRateLimiter`) protects a single Uvicorn worker without requiring Redis; multi-instance deployments must back limits with Redis. Ensure `WS` and read caps stay generous for single-IP automated evaluation suites.
 
 ---
 

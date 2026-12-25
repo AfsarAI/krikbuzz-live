@@ -26,6 +26,7 @@ COPY --chown=appuser:appgroup alembic.ini ./
 COPY --chown=appuser:appgroup alembic ./alembic
 COPY --chown=appuser:appgroup app ./app
 COPY --chown=appuser:appgroup scripts/entrypoint.sh ./scripts/entrypoint.sh
+COPY --chown=appuser:appgroup scripts/bootstrap_admin.py ./scripts/bootstrap_admin.py
 
 RUN chmod +x ./scripts/entrypoint.sh
 

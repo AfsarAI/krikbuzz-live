@@ -3,10 +3,10 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft (Awaiting Owner Review) |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-23 |
 | **Competition** | India AI Open by AccioJob — Round 2 (Full Stack Developer · Build · Solo) |
 | **Project** | Krikbuzz Live (`demo` always-live cricket match centre with AI) |
-| **Phase** | Initial Application Foundation built (`feat/initial-foundation`); domain features & cloud deploy still planned |
+| **Phase** | Foundation merged on `main` (`8cc2704`); M1 Users DB, Auth & RBAC implemented on `feat/auth-database`; M2–M6 & cloud deploy planned |
 | **Primary sources** | [PROBLEM_STATEMENT.md](../initial-doc/PROBLEM_STATEMENT.md), [ROUND_2_RULES_AND_BUILD_GUIDE.md](../initial-doc/ROUND_2_RULES_AND_BUILD_GUIDE.md) |
 | **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Demo cycle leaderboard semantics, Over numbering (1-indexed vs 0-indexed), Primary LLM quota ceiling |
 

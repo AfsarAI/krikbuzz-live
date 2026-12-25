@@ -1,14 +1,18 @@
 import {
   Activity,
   Home,
+  LogIn,
+  LogOut,
   MessageSquare,
   Radio,
   Sparkles,
   Target,
   Trophy,
+  UserRound,
 } from 'lucide-react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { backendDocsUrl } from '../config/env'
+import { useAuth } from '../context/AuthContext'
 import { StatusPill } from './StatusPill'
 
 const desktopNavItems = [
@@ -29,6 +33,14 @@ const mobileNavItems = [
 ]
 
 export function Layout() {
+  const { user, isAuthenticated, logout } = useAuth()
+  const navigate = useNavigate()
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login')
+  }
+
   return (
     <div className="app-shell">
       <a href="#main-content" className="skip-link">
@@ -57,10 +69,42 @@ export function Layout() {
                 {item.label}
               </NavLink>
             ))}
+            {user?.role === 'admin' && (
+              <NavLink
+                id="nav-admin"
+                to="/admin"
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+              >
+                Admin
+              </NavLink>
+            )}
           </nav>
 
           <div className="header-actions">
             <StatusPill />
+            {isAuthenticated && user ? (
+              <div className="header-auth-group">
+                <NavLink id="header-profile-link" to="/profile" className="header-user-link">
+                  <UserRound size={14} aria-hidden="true" />
+                  <span className="header-user-name">{user.name}</span>
+                </NavLink>
+                <button
+                  id="header-logout-btn"
+                  type="button"
+                  className="header-icon-btn"
+                  onClick={handleLogout}
+                  aria-label="Sign out"
+                  title="Sign out"
+                >
+                  <LogOut size={15} aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <NavLink id="header-login-link" to="/login" className="btn btn-secondary btn-sm">
+                <LogIn size={14} aria-hidden="true" />
+                <span className="header-login-text">Sign in</span>
+              </NavLink>
+            )}
           </div>
         </div>
       </header>
@@ -71,23 +115,31 @@ export function Layout() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span>
-            Krikbuzz Live · Initial Application Foundation (India AI Open Round 2)
-          </span>
+          <span>Krikbuzz Live · Foundation + M1 Auth &amp; RBAC (India AI Open Round 2)</span>
           <div className="footer-links">
             <NavLink to="/ask">
-              <Sparkles size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} aria-hidden="true" />
+              <Sparkles
+                size={13}
+                style={{ verticalAlign: '-2px', marginRight: 4 }}
+                aria-hidden="true"
+              />
               Ask AI Spec
             </NavLink>
             <NavLink to="/leaderboard">
-              <Trophy size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} aria-hidden="true" />
+              <Trophy
+                size={13}
+                style={{ verticalAlign: '-2px', marginRight: 4 }}
+                aria-hidden="true"
+              />
               Leaderboard Spec
             </NavLink>
             <a href={backendDocsUrl} target="_blank" rel="noreferrer">
               OpenAPI Docs
             </a>
-            <NavLink to="/auth">Auth Spec</NavLink>
-            <NavLink to="/admin">Admin Spec</NavLink>
+            <NavLink to={isAuthenticated ? '/profile' : '/login'}>
+              {isAuthenticated ? 'Profile' : 'Account'}
+            </NavLink>
+            <NavLink to="/admin">Admin Check</NavLink>
           </div>
         </div>
       </footer>

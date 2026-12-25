@@ -66,8 +66,8 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 ---
 
-### 3.2 `POST /api/auth/signup`
-- **Auth:** None (rate limited e.g. 10/min/IP)
+### 3.2 `POST /api/auth/signup` *(Implemented — M1)*
+- **Auth:** None (in-process sliding-window rate limit: default `10 / 60s / IP`, configurable via `AUTH_SIGNUP_RATE_LIMIT`)
 - **Request Body:**
 ```json
 {
@@ -76,7 +76,7 @@ Every path, HTTP method, query parameter, request field, and response field mand
   "name": "Rohit Sharma"
 }
 ```
-- **Validation:** `email` valid & normalized lowercase; `password` 8–128 chars; `name` 1–100 chars trimmed. **Server ignores/rejects any client-supplied `role` field** (`extra="forbid"` or forced `"fan"` — recommend ignoring? Actually `extra="forbid"` would fail if a test sends extra metadata; safest is **allow extra fields ignored by Pydantic default, and NEVER read `role` from request — hardcode `role="fan"`**!).
+- **Validation:** `email` syntax-validated (`email-validator`, DNS check disabled) & normalized lowercase/trimmed; `password` 8–128 non-blank chars, must not match email (NIST SP 800-63B guidance); `name` 1–100 chars trimmed, no ASCII control chars. **Server ignores extra fields (`extra="ignore"`) and unconditionally hardcodes `role="fan"`.**
 - **Response `201 Created`:**
 ```json
 {
@@ -86,16 +86,19 @@ Every path, HTTP method, query parameter, request field, and response field mand
     "email": "rohit@example.com",
     "name": "Rohit Sharma",
     "role": "fan",
-    "created_at": "2026-12-22T14:30:00Z"
+    "is_active": true,
+    "created_at": "2026-12-23T16:30:00Z",
+    "updated_at": "2026-12-23T16:30:00Z"
   }
 }
 ```
-- **Errors:** `409 Conflict` (duplicate email), `422 Unprocessable Entity` (validation), `429 Too Many Requests`.
+*(Additive fields `is_active` and `updated_at` included on `UserPublic`; `password_hash` is never serialized.)*
+- **Errors:** `409 Conflict` (`EMAIL_ALREADY_EXISTS`, race-safe via PG `IntegrityError`), `422 Unprocessable Content` (`VALIDATION_ERROR`), `429 Too Many Requests` (`RATE_LIMITED` + `Retry-After`).
 
 ---
 
-### 3.3 `POST /api/auth/login`
-- **Auth:** None (rate limited e.g. 10/min/IP + backoff)
+### 3.3 `POST /api/auth/login` *(Implemented — M1)*
+- **Auth:** None (in-process sliding-window rate limit: default `15 / 60s / IP`, configurable via `AUTH_LOGIN_RATE_LIMIT`)
 - **Request Body:**
 ```json
 {
@@ -104,7 +107,7 @@ Every path, HTTP method, query parameter, request field, and response field mand
 }
 ```
 - **Response `200 OK`:** Same `{ "token": "...", "user": { ... } }` envelope as signup.
-- **Errors:** `401 Unauthorized` (generic `"Invalid email or password"` — never leak whether email exists; run dummy Argon2 verify on unknown email to minimize timing leak!), `422`, `429`.
+- **Errors:** `401 Unauthorized` (generic `"Invalid email or password"` with `WWW-Authenticate: Bearer`; executes dummy Argon2id verify on unknown email), `403 Forbidden` (`ACCOUNT_DISABLED` if credentials match a disabled account), `422`, `429`.
 
 ---
 
@@ -359,19 +362,20 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 ## 4. Additive Extension Endpoints (Non-Breaking)
 
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| `GET` | `/api/health/ready` | Public | Checks DB connectivity, Redis status (if enabled), `demo` simulator heartbeat lag (`503` if stale/DB down) |
-| `GET` | `/api/auth/me` | Bearer | Returns current user object |
-| `GET` | `/api/matches/:id` | Public | Detailed match state, current scoreboard, batters/bowlers, open prediction over |
-| `GET` | `/api/matches/:id/scoreboard` | Public | Full batting scorecard, bowling figures, fall of wickets, over-by-over chart data |
-| `GET` | `/api/matches/:id/chat?limit=50&before=<iso>` | Public | Cursor-paginated approved chat history |
-| `GET` | `/api/matches/:id/predictions/me` | Bearer | Authenticated fan's predictions (pending + scored) and total score |
-| `GET` | `/api/matches/:id/summaries` | Public | Persisted G2 3-highlight innings summaries |
-| `GET` | `/api/push/vapid-public-key` | Public | Returns Base64url VAPID public key (or `503` if push unconfigured) |
-| `POST` | `/api/push/subscribe` | Bearer | Stores browser `PushSubscription` (`endpoint`, `keys.p256dh`, `keys.auth`, optional `match_id`) |
-| `DELETE` | `/api/push/subscribe` | Bearer | Marks/removes caller's push subscription by `endpoint` |
-| `GET` | `/api/admin/metrics` | Admin | Operational snapshot: active WS count, queue depths, AI provider quota usage, simulator lag |
+| Method | Path | Auth | Status | Purpose |
+|---|---|---|---|---|
+| `GET` | `/api/health/ready` | Public | **Implemented** | Checks PostgreSQL `SELECT 1`, latency, and `alembic_revision` (`503` if DB down); reports `simulator: "not_configured"` until M2 |
+| `GET` | `/api/auth/me` | Bearer | **Implemented (M1)** | Returns current active `UserPublic` object (`password_hash` excluded) |
+| `GET` | `/api/admin/status` | Admin | **Implemented (M1)** | Minimal RBAC verification endpoint (`401`/`403`/`200`) returning real DB/env status (no fake metrics) |
+| `GET` | `/api/matches/:id` | Public | Planned | Detailed match state, current scoreboard, batters/bowlers, open prediction over |
+| `GET` | `/api/matches/:id/scoreboard` | Public | Planned | Full batting scorecard, bowling figures, fall of wickets, over-by-over chart data |
+| `GET` | `/api/matches/:id/chat?limit=50&before=<iso>` | Public | Planned | Cursor-paginated approved chat history |
+| `GET` | `/api/matches/:id/predictions/me` | Bearer | Planned | Authenticated fan's predictions (pending + scored) and total score |
+| `GET` | `/api/matches/:id/summaries` | Public | Planned | Persisted G2 3-highlight innings summaries |
+| `GET` | `/api/push/vapid-public-key` | Public | Planned | Returns Base64url VAPID public key (or `503` if push unconfigured) |
+| `POST` | `/api/push/subscribe` | Bearer | Planned | Stores browser `PushSubscription` (`endpoint`, `keys.p256dh`, `keys.auth`, optional `match_id`) |
+| `DELETE` | `/api/push/subscribe` | Bearer | Planned | Marks/removes caller's push subscription by `endpoint` |
+| `GET` | `/api/admin/metrics` | Admin | Planned | Operational snapshot: active WS count, queue depths, AI provider quota usage, simulator lag |
 
 ---
 

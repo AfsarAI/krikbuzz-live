@@ -32,11 +32,11 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
     id: 'auth',
     name: 'Authentication & Role Enforcement',
     tier: 'M1 · 10 pts',
-    status: 'planned',
+    status: 'live',
     description:
-      'Argon2id password hashing, pinned HS256 JWT bearer tokens, public signup hardcoded to fan role, and server-side admin verification.',
+      'PostgreSQL users table (normalized email + CHECK constraints), Argon2id password hashing, pinned HS256 JWT bearer tokens, public signup hardcoded to fan role, rate limiting, and server-side RBAC.',
     endpoints: 'POST /api/auth/signup · /login · GET /me',
-    route: '/auth',
+    route: '/login',
   },
   {
     id: 'live-feed',
@@ -90,12 +90,12 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
   },
   {
     id: 'admin',
-    name: 'Admin Simulator Console',
-    tier: 'M1 / M2 Ops',
-    status: 'planned',
+    name: 'Admin RBAC Gate & Simulator Console',
+    tier: 'M1 Live / M2 Ops',
+    status: 'live',
     description:
-      'Server-guarded admin controls to step, pause, resume, adjust cadence, or roll over match cycles with live operational telemetry.',
-    endpoints: 'POST /api/matches/:id/simulate (admin only)',
+      'GET /api/admin/status verifies fresh DB admin role server-side (401/403/200). Simulator control endpoints (POST /simulate) remain planned for M2.',
+    endpoints: 'GET /api/admin/status (POST /simulate planned)',
     route: '/admin',
   },
 ]
@@ -182,48 +182,6 @@ export const FEATURE_PREVIEWS = {
         expected: '200 OK { answer, ... }',
         status: 'planned' as const,
         notes: 'Body: { question }. Never fabricates numbers or queries external trivia.',
-      },
-    ],
-  },
-  auth: {
-    id: 'auth',
-    title: 'Fan & Admin Authentication',
-    tier: 'M1 · Planned Next Slice',
-    description:
-      'Account signup and login using Argon2id password hashing and signed HS256 JWT bearer tokens. Roles are strictly enforced on the server.',
-    contract: [
-      {
-        method: 'POST' as const,
-        path: '/api/auth/signup',
-        auth: 'Public',
-        expected: '201 Created { token, user } · 409 duplicate email',
-        status: 'planned' as const,
-        notes: 'Body: { email, password, name }. Always assigns role="fan".',
-      },
-      {
-        method: 'POST' as const,
-        path: '/api/auth/login',
-        auth: 'Public',
-        expected: '200 OK { token, user } · 401 invalid credentials',
-        status: 'planned' as const,
-        notes: 'Body: { email, password }. Constant-time dummy verify mitigates user enumeration.',
-      },
-    ],
-  },
-  admin: {
-    id: 'admin',
-    title: 'Admin Simulator Console',
-    tier: 'M1 / M2 · Planned Next Slice',
-    description:
-      'Privileged control surface for the always-live demo match simulator. Hiding UI controls is never security—the backend enforces require_admin with a fresh database role lookup.',
-    contract: [
-      {
-        method: 'POST' as const,
-        path: '/api/matches/:id/simulate',
-        auth: 'Bearer (admin only)',
-        expected: '200 OK · 401 unauthenticated · 403 fan forbidden',
-        status: 'planned' as const,
-        notes: 'Supports step, start, pause, set_interval, and cycle rollover actions.',
       },
     ],
   },
