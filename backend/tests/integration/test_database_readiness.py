@@ -40,5 +40,5 @@ async def test_readiness_with_live_postgres() -> None:
     assert payload["status"] == "ok"
     assert payload["checks"]["database"]["status"] == "ok"
     assert isinstance(payload["checks"]["database"]["latency_ms"], float)
-    assert payload["checks"]["database"]["alembic_revision"] == "20261223_0002"
+    assert payload["checks"]["database"]["alembic_revision"] == "20261225_0003"
     assert payload["checks"]["simulator"]["status"] == "not_configured"
