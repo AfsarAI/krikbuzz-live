@@ -3,7 +3,7 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 3 (Verified Hosting Free-Tier Policies as of 2026-12-22) + Tier 4 (Operational Design) |
 | **Related documents** | [02-system-architecture.md](02-system-architecture.md), [03-technology-stack-and-decisions.md](03-technology-stack-and-decisions.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [10-security-design.md](10-security-design.md) |
 | **Open decisions** | Confirm Oracle Cloud account & card-verification availability; confirm Option A (CF Pages + OCI VM) vs Option C (Single OCI VM); confirm domain strategy (DuckDNS vs owned domain) |
@@ -132,7 +132,9 @@ flowchart TB
 | `db` | `postgres:16-alpine` (or `17-alpine`) | Internal `5432` only (**never bind `0.0.0.0:5432`!**) | `pg_data` | `1 GB` (A1) / `384 MB` (Micro) | `unless-stopped` |
 | `redis` *(profile `scale`)* | `redis:7-alpine` (or `valkey/valkey:8-alpine`) | Internal `6379` only | None (ephemeral Pub/Sub) | `128 MB` (A1) / `48 MB` (Micro) | `unless-stopped` |
 
-- **One-shot Migration:** `api` entrypoint runs `alembic upgrade head && python scripts/seed_demo.py` cleanly before launching `uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --ws-ping-interval 20 --ws-ping-timeout 20 --proxy-headers`.
+- **One-shot Migration:** `api` entrypoint (`backend/scripts/entrypoint.sh`) runs `alembic upgrade head && python scripts/seed_demo.py` cleanly before launching `uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --ws-ping-interval 20 --ws-ping-timeout 20 --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"`.
+- **Single-Instance Constraint (`--workers 1`):** For Round 2 launch, `api` deliberately runs with **`--workers 1`** and `InMemoryBroker`. Do **not** raise `--workers` above `1` or run multiple API replicas while `InMemoryBroker` is active — separate processes do not share in-memory WebSocket rooms or in-process sliding-window rate limits, breaking broadcast fan-out and rate enforcement. Setting `REDIS_URL` before G1 is implemented does not activate Redis Pub/Sub (the backend logs a startup `WARNING` and stays on `InMemoryBroker`). Multi-worker/multi-instance scaling requires the G1 `RedisPubSubBroker` + Redis rate-limiter path below.
+- **Reverse Proxy IP Trust (`FORWARDED_ALLOW_IPS`):** Uvicorn's `--proxy-headers` defaults `trusted_hosts` to `127.0.0.1`. Behind Caddy in a separate Docker container (e.g., `172.x.x.x`), `X-Forwarded-For` is ignored unless `FORWARDED_ALLOW_IPS` is set to Caddy's exact container IP or internal Docker subnet — otherwise **all** clients collapse onto Caddy's single IP for WS (`100`) and auth (`10`/`15` per `60s`) limits. **Never set `FORWARDED_ALLOW_IPS=*` if port `8000` is exposed**, as spoofed `X-Forwarded-For` headers would bypass IP-based limits; keep port `8000` internal to the Docker network (or bound to `127.0.0.1` in local dev).
 - **G1 2-Instance Verification Mode:** Compose `--profile scale` starts `api-1`, `api-2`, and `redis`, with Caddy load-balancing across both API containers and `pg_try_advisory_lock` ensuring only one simulator leader bowls balls!
 - **Reverse Proxy Notes (Caddy):** Caddy natively upgrades HTTP/1.1 WebSockets (`Connection: Upgrade`, `Upgrade: websocket`), forwards `X-Forwarded-For` / `X-Forwarded-Proto`, compresses JSON/static responses (`encode zstd gzip`), sets security headers (`HSTS`, `X-Content-Type-Options`, `Referrer-Policy`), and **redacts query strings (`token=`)** in access logs!
 
@@ -144,7 +146,8 @@ flowchart TB
 |---|---|---|---|
 | `ENVIRONMENT` | `production` | Yes | Backend |
 | `DATABASE_URL` | `postgresql+asyncpg://user:pass@db:5432/krikbuzz` | Yes | Backend |
-| `REDIS_URL` | `redis://redis:6379/0` *(empty = `InMemoryBroker`)* | No (G1) | Backend |
+| `REDIS_URL` | `redis://redis:6379/0` *(empty = `InMemoryBroker`; non-empty logs startup `WARNING` until G1)* | No (G1) | Backend |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` *(prod: Caddy IP/subnet, e.g., `172.20.0.0/24`; never `*` if port `8000` is exposed)* | Yes (behind proxy) | Backend |
 | `JWT_SECRET` | `openssl rand -hex 32` (min 32 bytes!) | Yes | Backend |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` *(configurable; see Doc `10`)* | Yes | Backend |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | Seeded admin creds (never committed!) | Yes | Seed CLI |

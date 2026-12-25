@@ -11,6 +11,7 @@ export interface DatabaseCheck {
 
 export interface ModuleCheck {
   status: 'ok' | 'not_configured' | 'error'
+  detail?: string | null
 }
 
 export interface ReadinessResponse {
@@ -78,5 +79,206 @@ export interface AdminStatusResponse {
   environment: string
   database_status: 'ok' | 'error'
   alembic_revision: string | null
-  simulator_status: 'not_configured'
+  simulator_status: string
+  ws_active_connections?: number
 }
+
+export interface MatchScoreboardSummary {
+  batting_team: string
+  bowling_team: string
+  runs: number
+  wickets: number
+  legal_balls: number
+  overs: string
+  run_rate: number
+  target_runs: number | null
+  required_run_rate: number | null
+}
+
+export interface InningsOverview {
+  id: string
+  cycle: number
+  innings: number
+  batting_team: string
+  bowling_team: string
+  target_runs: number | null
+  runs: number
+  wickets: number
+  legal_balls: number
+  overs: string
+  run_rate: number
+  status: 'live' | 'completed'
+  started_at: string
+  ended_at: string | null
+}
+
+export interface MatchSummary {
+  id: string
+  title: string
+  team_a: string
+  team_b: string
+  status: 'scheduled' | 'live' | 'innings_break' | 'completed'
+  is_demo: boolean
+  overs_per_innings: number
+  current_cycle: number
+  current_innings: number
+  current_seq: number
+  open_prediction_over: number | null
+  scoreboard: MatchScoreboardSummary | null
+  last_ball_at: string | null
+}
+
+export interface MatchDetail extends MatchSummary {
+  innings_list: InningsOverview[]
+}
+
+export interface BallScoreSnapshot {
+  runs: number
+  wickets: number
+  legal_balls: number
+  overs: string
+  run_rate: number
+  target_runs?: number | null
+  required_run_rate?: number | null
+}
+
+export interface BallEvent {
+  type?: 'ball'
+  id?: string
+  match_id: string
+  cycle: number
+  innings: number
+  seq: number
+  over: number
+  delivery_in_over: number
+  legal_ball_number: number | null
+  overs_display: string
+  batter: string
+  non_striker: string
+  bowler: string
+  batter_runs: number
+  extra_runs: number
+  extras_type: 'none' | 'wide' | 'no_ball' | 'bye' | 'leg_bye' | 'penalty' | string
+  total_runs: number
+  is_legal: boolean
+  is_wicket: boolean
+  wicket_type: string | null
+  dismissed_batter: string | null
+  fielder: string | null
+  score: BallScoreSnapshot
+  commentary: string | null
+  commentary_status: string
+  commentary_source?: string | null
+  replayed?: boolean
+  bowled_at: string
+}
+
+export interface BallsListResponse {
+  balls: BallEvent[]
+  has_more: boolean
+  latest_seq: number
+  earliest_available_seq: number | null
+  history_truncated: boolean
+}
+
+export interface ExtrasBreakdown {
+  total: number
+  wides: number
+  no_balls: number
+  byes: number
+  leg_byes: number
+  penalties: number
+}
+
+export interface BatterStats {
+  batter: string
+  runs: number
+  balls_faced: number
+  fours: number
+  sixes: number
+  strike_rate: number
+  is_out: boolean
+  dismissal_type: string | null
+}
+
+export interface BowlerStats {
+  bowler: string
+  legal_balls: number
+  overs: string
+  maidens: number
+  runs_conceded: number
+  wickets: number
+  wides: number
+  no_balls: number
+  economy: number
+}
+
+export interface OverSummary {
+  over: number
+  runs: number
+  batter_runs: number
+  extra_runs: number
+  wickets: number
+  legal_balls: number
+  deliveries: number
+  is_complete: boolean
+  is_maiden: boolean
+}
+
+export interface FallOfWicket {
+  wicket_number: number
+  runs: number
+  overs: string
+  batter: string
+  wicket_type: string
+  seq: number
+}
+
+export interface ScoreboardDetailResponse {
+  match_id: string
+  cycle: number
+  innings: number
+  batting_team: string
+  bowling_team: string
+  status: string
+  runs: number
+  wickets: number
+  legal_balls: number
+  overs: string
+  run_rate: number
+  target_runs: number | null
+  required_run_rate: number | null
+  extras: ExtrasBreakdown
+  batters: BatterStats[]
+  bowlers: BowlerStats[]
+  overs_summary: OverSummary[]
+  fall_of_wickets: FallOfWicket[]
+  innings_overview: InningsOverview[]
+}
+
+export type SimulateAction = 'step' | 'start' | 'pause' | 'resume' | 'speed' | 'reset'
+
+export interface SimulateRequestPayload {
+  action: SimulateAction
+  interval_ms?: number
+}
+
+export interface SimulateResponse {
+  match_id: string
+  action: string
+  simulator_enabled: boolean
+  simulator_interval_ms: number
+  status: string
+  cycle: number
+  innings: number
+  current_seq: number
+  ball: BallEvent | null
+}
+
+export type WsServerEvent =
+  | (BallEvent & { type: 'ball' })
+  | { type: 'replay_complete'; replayed_through_seq: number; history_truncated: boolean }
+  | { type: 'cycle_started'; match_id: string; cycle: number; innings: number; seq: number }
+  | { type: 'ping'; ts: string }
+  | { type: 'pong'; ts: string }
+  | { type: 'error'; code: string; message: string }

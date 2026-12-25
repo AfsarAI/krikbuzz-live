@@ -261,21 +261,157 @@ async def start_second_innings(session: AsyncSession, match_id: str) -> Innings:
     return second_innings
 
 
+async def reset_match_cycle(
+    session: AsyncSession,
+    match_id: str,
+    *,
+    timestamp: datetime | None = None,
+) -> tuple[Match, Innings]:
+    """Start the next loop cycle while preserving match identity and monotonic `seq`.
+
+    Marks any open innings in the outgoing cycle as completed, increments
+    `current_cycle`, alternates who bats first, resets `current_innings_number`
+    to 1, and leaves `matches.current_seq` untouched so replay stays gap-free.
+    """
+    now = timestamp or datetime.now(UTC)
+    try:
+        match = await session.scalar(select(Match).where(Match.id == match_id).with_for_update())
+        if match is None:
+            raise AppError(
+                code="MATCH_NOT_FOUND",
+                message=f"Match '{match_id}' was not found",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        open_innings = list(
+            await session.scalars(
+                select(Innings)
+                .where(
+                    Innings.match_id == match.id,
+                    Innings.cycle_number == match.current_cycle,
+                    Innings.status == "live",
+                )
+                .with_for_update()
+            )
+        )
+        for row in open_innings:
+            row.status = "completed"
+            row.ended_at = now
+
+        next_cycle = match.current_cycle + 1
+        # Alternate opening batting team across cycles for variety.
+        if next_cycle % 2 == 1:
+            first_bat, first_bowl = match.team_a, match.team_b
+        else:
+            first_bat, first_bowl = match.team_b, match.team_a
+
+        new_innings = Innings(
+            match_id=match.id,
+            cycle_number=next_cycle,
+            innings_number=1,
+            batting_team=first_bat,
+            bowling_team=first_bowl,
+            status="live",
+            started_at=now,
+        )
+        match.current_cycle = next_cycle
+        match.current_innings_number = 1
+        match.status = "live"
+        session.add(new_innings)
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+    await session.refresh(match)
+    await session.refresh(new_innings)
+    return match, new_innings
+
+
+async def set_simulator_state(
+    session: AsyncSession,
+    match_id: str,
+    *,
+    enabled: bool | None = None,
+    interval_ms: int | None = None,
+) -> Match:
+    """Persist simulator running state and/or cadence under the match row lock."""
+    if interval_ms is not None and not (500 <= interval_ms <= 10000):
+        raise AppError(
+            code="INVALID_INTERVAL",
+            message="interval_ms must be between 500 and 10000",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+    try:
+        match = await session.scalar(select(Match).where(Match.id == match_id).with_for_update())
+        if match is None:
+            raise AppError(
+                code="MATCH_NOT_FOUND",
+                message=f"Match '{match_id}' was not found",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if enabled is not None:
+            match.simulator_enabled = enabled
+        if interval_ms is not None:
+            match.simulator_interval_ms = interval_ms
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+    await session.refresh(match)
+    return match
+
+
+async def load_active_innings_context(
+    session: AsyncSession,
+    match_id: str,
+    *,
+    for_update: bool = False,
+) -> tuple[Match | None, Innings | None, list[Delivery]]:
+    """Load current match, active-cycle innings, and ordered deliveries for that innings."""
+    match_stmt = select(Match).where(Match.id == match_id)
+    if for_update:
+        match_stmt = match_stmt.with_for_update()
+    match = await session.scalar(match_stmt)
+    if match is None:
+        return None, None, []
+    innings_stmt = select(Innings).where(
+        Innings.match_id == match.id,
+        Innings.cycle_number == match.current_cycle,
+        Innings.innings_number == match.current_innings_number,
+    )
+    if for_update:
+        innings_stmt = innings_stmt.with_for_update()
+    innings = await session.scalar(innings_stmt)
+    if innings is None:
+        return match, None, []
+    deliveries = list(
+        await session.scalars(
+            select(Delivery).where(Delivery.innings_id == innings.id).order_by(Delivery.seq.asc())
+        )
+    )
+    return match, innings, deliveries
+
+
 async def record_delivery(
     session: AsyncSession,
     match_id: str,
     delivery_input: DeliveryInput,
     *,
     bowled_at: datetime | None = None,
+    expected_cycle: int | None = None,
+    expected_innings: int | None = None,
 ) -> RecordedDeliveryResult:
     """Persist one delivery atomically under a per-match row lock.
 
     Transaction protocol:
     1. Lock `matches` row (`SELECT ... FOR UPDATE`) as the single sequence authority.
-    2. Read active `innings` and current over's `MAX(delivery_in_over)`.
-    3. Run pure deterministic scoring (`apply_delivery`).
-    4. Insert `deliveries` row, flush constraints, update `innings` and `matches.current_seq`.
-    5. Commit atomically — rollback completely on any error so totals never drift.
+    2. Validate optional `(expected_cycle, expected_innings)` match current state.
+    3. Read active `innings` and current over's `MAX(delivery_in_over)`.
+    4. Run pure deterministic scoring (`apply_delivery`).
+    5. Insert `deliveries` row, flush constraints, update `innings` and `matches.current_seq`.
+    6. Commit atomically — rollback completely on any error so totals never drift.
 
     Any future WebSocket fan-out or async commentary task must run strictly AFTER this
     function commits and returns.
@@ -288,6 +424,24 @@ async def record_delivery(
                 code="MATCH_NOT_FOUND",
                 message=f"Match '{match_id}' was not found",
                 status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if expected_cycle is not None and match.current_cycle != expected_cycle:
+            raise AppError(
+                code="STALE_MATCH_CONTEXT",
+                message=(
+                    f"Expected cycle {expected_cycle}, but match '{match_id}' "
+                    f"is on cycle {match.current_cycle}"
+                ),
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        if expected_innings is not None and match.current_innings_number != expected_innings:
+            raise AppError(
+                code="STALE_MATCH_CONTEXT",
+                message=(
+                    f"Expected innings {expected_innings}, but match '{match_id}' "
+                    f"is on innings {match.current_innings_number}"
+                ),
+                status_code=status.HTTP_409_CONFLICT,
             )
 
         innings = await session.scalar(

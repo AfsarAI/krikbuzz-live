@@ -1,0 +1,128 @@
+"""Canonical WebSocket event payload builders matching docs/06-websocket-and-realtime-design.md."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from app.matches.models import Delivery
+from app.matches.scoring import calculate_required_run_rate, calculate_run_rate, format_overs
+
+
+def _iso_utc(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def build_ball_event(
+    delivery: Delivery,
+    *,
+    target_runs: int | None = None,
+    overs_per_innings: int | None = None,
+    replayed: bool = False,
+) -> dict[str, Any]:
+    """Build the WebSocket `ball` frame matching docs/06-websocket-and-realtime-design.md."""
+    overs = format_overs(delivery.cumulative_legal_balls)
+    req_rr: float | None = None
+    if target_runs is not None and overs_per_innings is not None:
+        req_rr = calculate_required_run_rate(
+            target_runs=target_runs,
+            total_runs=delivery.cumulative_runs,
+            legal_balls=delivery.cumulative_legal_balls,
+            overs_per_innings=overs_per_innings,
+        )
+    return {
+        "type": "ball",
+        "match_id": delivery.match_id,
+        "cycle": delivery.cycle_number,
+        "innings": delivery.innings_number,
+        "seq": delivery.seq,
+        "over": delivery.over_number,
+        "delivery_in_over": delivery.delivery_in_over,
+        "legal_ball_number": delivery.legal_ball_number,
+        "overs_display": overs,
+        "batter": delivery.batter,
+        "non_striker": delivery.non_striker,
+        "bowler": delivery.bowler,
+        "batter_runs": delivery.batter_runs,
+        "extra_runs": delivery.extra_runs,
+        "extras_type": delivery.extras_type,
+        "total_runs": delivery.total_runs,
+        "is_legal": delivery.is_legal,
+        "is_wicket": delivery.is_wicket,
+        "wicket_type": delivery.wicket_type,
+        "dismissed_batter": delivery.dismissed_batter,
+        "fielder": delivery.fielder,
+        "score": {
+            "runs": delivery.cumulative_runs,
+            "wickets": delivery.cumulative_wickets,
+            "legal_balls": delivery.cumulative_legal_balls,
+            "overs": overs,
+            "run_rate": calculate_run_rate(
+                delivery.cumulative_runs, delivery.cumulative_legal_balls
+            ),
+            "target_runs": target_runs,
+            "required_run_rate": req_rr,
+        },
+        "commentary": delivery.commentary_text,
+        "commentary_status": delivery.commentary_status,
+        "replayed": replayed,
+        "bowled_at": _iso_utc(delivery.bowled_at),
+    }
+
+
+def build_replay_complete_event(
+    *,
+    replayed_through_seq: int,
+    history_truncated: bool,
+) -> dict[str, Any]:
+    return {
+        "type": "replay_complete",
+        "replayed_through_seq": replayed_through_seq,
+        "history_truncated": history_truncated,
+    }
+
+
+def build_cycle_started_event(
+    *,
+    match_id: str,
+    cycle: int,
+    innings: int,
+    seq: int,
+) -> dict[str, Any]:
+    return {
+        "type": "cycle_started",
+        "match_id": match_id,
+        "cycle": cycle,
+        "innings": innings,
+        "seq": seq,
+    }
+
+
+def build_ping_event() -> dict[str, Any]:
+    return {
+        "type": "ping",
+        "ts": _iso_utc(datetime.now(UTC)),
+    }
+
+
+def build_pong_event() -> dict[str, Any]:
+    return {
+        "type": "pong",
+        "ts": _iso_utc(datetime.now(UTC)),
+    }
+
+
+def build_error_event(code: str, message: str) -> dict[str, Any]:
+    return {
+        "type": "error",
+        "code": code,
+        "message": message,
+    }
+
+
+def serialize_event(payload: dict[str, Any]) -> str:
+    """Serialize an event once to compact UTF-8 JSON for zero-overhead fan-out."""
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app import __version__
 from app.core.config import Settings
@@ -48,11 +48,13 @@ async def get_health() -> LivenessResponse:
     },
 )
 async def get_readiness(
+    request: Request,
     response: Response,
     settings: Settings = Depends(get_app_settings),
     db: DatabaseManager = Depends(get_db_manager),
 ) -> ReadinessResponse:
     db_result = await db.check_health()
+    sim_status, sim_detail = request.app.state.simulator.get_health_status()
 
     overall_status = "ok" if db_result.ok else "degraded"
     if not db_result.ok:
@@ -70,7 +72,6 @@ async def get_readiness(
                 alembic_revision=db_result.alembic_revision,
                 error=db_result.error,
             ),
-            # Simulator is planned for the next vertical slice; reported honestly.
-            simulator=ModuleCheck(status="not_configured"),
+            simulator=ModuleCheck(status=sim_status, detail=sim_detail),
         ),
     )

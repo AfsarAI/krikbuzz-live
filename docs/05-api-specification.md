@@ -3,7 +3,7 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 1 (Required Compatibility Contract) + Tier 4 (Extensions) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [04-database-design.md](04-database-design.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [10-security-design.md](10-security-design.md) |
 | **Open decisions** | Confirm `over` indexing (default 1-based), confirm `GET /api/matches` wrapper (`{ "matches": [...] }`) vs bare array, confirm `simulate` default action when body is empty |
@@ -376,6 +376,19 @@ Every path, HTTP method, query parameter, request field, and response field mand
 | `POST` | `/api/push/subscribe` | Bearer | Planned | Stores browser `PushSubscription` (`endpoint`, `keys.p256dh`, `keys.auth`, optional `match_id`) |
 | `DELETE` | `/api/push/subscribe` | Bearer | Planned | Marks/removes caller's push subscription by `endpoint` |
 | `GET` | `/api/admin/metrics` | Admin | Planned | Operational snapshot: active WS count, queue depths, AI provider quota usage, simulator lag |
+
+### 4.1 Scoreboard Accounting Semantics (`GET /api/matches/:id/scoreboard`)
+No field names or response shapes change; the units and MCC Law 21 rules implemented in `backend/app/matches/scoring.py` are:
+
+| Field | Semantics / Unit |
+|---|---|
+| `extras.total` | `extras.wides + extras.no_balls + extras.byes + extras.leg_byes + extras.penalties` (matches `SUM(deliveries.extra_runs)`). |
+| `extras.wides` | Sum of `extra_runs` on `extras_type = "wide"` deliveries. |
+| `extras.no_balls` | Sum of raw `extra_runs` on `extras_type = "no_ball"` deliveries (includes any bye/leg-bye runs off a no-ball so `SUM(batter_runs) + extras.total == runs` always holds). |
+| `bowler.wides` | Sum of wide `extra_runs` charged to the bowler (runs, **not** delivery count). |
+| `bowler.no_balls` | Count of no-ball deliveries bowled (`+1` per `extras_type = "no_ball"` delivery, **not** runs). |
+| `bowler.runs_conceded` | `wide`: `extra_runs`; `no_ball`: `batter_runs + 1` (1-run no-ball penalty + bat runs — any `extra_runs - 1` from byes/leg-byes off the no-ball remain team extras only); `none` / `bye` / `leg_bye` / `penalty`: `batter_runs` (`0` for `bye`/`leg_bye`, and `extra_runs` are never charged to the bowler). |
+| `batters[].balls_faced` | Counts every delivery where `extras_type != "wide"` (no-balls count as balls faced; wides do not). |
 
 ---
 

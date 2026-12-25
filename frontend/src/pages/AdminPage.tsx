@@ -1,13 +1,29 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Lock, RefreshCw, ShieldAlert } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Lock,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  StepForward,
+} from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { fetchAdminStatus } from '../api/auth'
 import { ApiError } from '../api/client'
+import { simulateMatchAction } from '../api/matches'
 import { useAuth } from '../context/AuthContext'
+import type { SimulateAction } from '../types/api'
 
 export function AdminPage() {
   const { token, user, isAuthenticated, isLoading: authLoading } = useAuth()
+  const [simFeedback, setSimFeedback] = useState<string | null>(null)
+  const [simError, setSimError] = useState<string | null>(null)
+  const [simBusy, setSimBusy] = useState<boolean>(false)
+  const [speedMs, setSpeedMs] = useState<number>(3000)
 
   useEffect(() => {
     document.title = 'Admin Access Check — Krikbuzz Live'
@@ -24,20 +40,49 @@ export function AdminPage() {
   const statusData = adminQuery.data ?? null
   const queryError = adminQuery.error
   const httpStatus = queryError instanceof ApiError ? queryError.status : statusData ? 200 : null
-  const errorMessage =
-    queryError instanceof Error ? queryError.message : null
+  const errorMessage = queryError instanceof Error ? queryError.message : null
+
+  const triggerSim = async (action: SimulateAction, interval_ms?: number) => {
+    if (!token) return
+    const previousSpeedMs = speedMs
+    if (action === 'speed' && interval_ms !== undefined) {
+      setSpeedMs(interval_ms)
+    }
+    setSimBusy(true)
+    setSimError(null)
+    setSimFeedback(null)
+    try {
+      const res = await simulateMatchAction('demo', token, {
+        action,
+        ...(interval_ms !== undefined ? { interval_ms } : {}),
+      })
+      setSimFeedback(
+        `Action "${res.action}" succeeded · cycle=${res.cycle} inn=${res.innings} seq=${res.current_seq} · enabled=${String(res.simulator_enabled)} · ${res.simulator_interval_ms}ms`,
+      )
+      setSpeedMs(res.simulator_interval_ms)
+      void adminQuery.refetch()
+    } catch (err) {
+      if (action === 'speed') {
+        setSpeedMs(previousSpeedMs)
+      }
+      setSimError(err instanceof Error ? err.message : 'Simulator request failed.')
+    } finally {
+      setSimBusy(false)
+    }
+  }
 
   return (
     <div className="container">
       <div className="page-header">
         <div>
-          <span className="badge badge-planned" style={{ marginBottom: 10 }}>
+          <span className="badge badge-live" style={{ marginBottom: 10 }}>
             Server-Enforced RBAC
           </span>
-          <h1 className="page-title">Admin Status Console</h1>
+          <h1 className="page-title">Admin Simulator Console</h1>
           <p className="page-description">
-            Calls <code className="mono">GET /api/admin/status</code> using your Bearer JWT. The
-            server performs a fresh PostgreSQL role lookup—unauthenticated callers receive{' '}
+            Calls <code className="mono">GET /api/admin/status</code> and{' '}
+            <code className="mono">POST /api/matches/demo/simulate</code> using your Bearer JWT.
+            The server performs a fresh PostgreSQL role lookup—unauthenticated callers receive{' '}
             <code className="mono">401</code> and <code className="mono">fan</code> accounts receive{' '}
             <code className="mono">403</code>.
           </p>
@@ -105,9 +150,83 @@ export function AdminPage() {
             <div className="alert alert-ok" role="status" style={{ marginBottom: 20 }}>
               <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
               <div>
-                <strong>Administrator access verified (HTTP 200).</strong> Simulator controls will
-                mount under this same <code className="mono">require_admin</code> guard in the next
-                vertical slice.
+                <strong>Administrator access verified (HTTP 200).</strong> Simulator actions hit{' '}
+                <code className="mono">POST /api/matches/demo/simulate</code> behind{' '}
+                <code className="mono">require_admin</code>.
+              </div>
+            </div>
+
+            <div className="surface surface-padded" style={{ marginBottom: 20 }}>
+              <h2 className="section-title" style={{ fontSize: '1.1rem', marginBottom: 14 }}>
+                Demo Simulator Controls
+              </h2>
+              {simFeedback && (
+                <div className="alert alert-ok" role="status" style={{ marginBottom: 14 }}>
+                  <span className="mono" style={{ fontSize: '0.82rem' }}>
+                    {simFeedback}
+                  </span>
+                </div>
+              )}
+              {simError && (
+                <div className="alert alert-error" role="alert" style={{ marginBottom: 14 }}>
+                  <span>{simError}</span>
+                </div>
+              )}
+              <div className="sim-controls-row">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={simBusy}
+                  onClick={() => void triggerSim('step')}
+                >
+                  <StepForward size={14} aria-hidden="true" />
+                  Step 1 Ball
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={simBusy}
+                  onClick={() => void triggerSim('start')}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  Start / Resume
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={simBusy}
+                  onClick={() => void triggerSim('pause')}
+                >
+                  <Pause size={14} aria-hidden="true" />
+                  Pause
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={simBusy}
+                  onClick={() => void triggerSim('reset')}
+                >
+                  <RotateCcw size={14} aria-hidden="true" />
+                  Reset Cycle
+                </button>
+                <label className="sim-speed-group">
+                  <span className="form-hint">Speed</span>
+                  <select
+                    className="form-input"
+                    style={{ minHeight: 34, width: 'auto', padding: '0 8px' }}
+                    value={speedMs}
+                    disabled={simBusy}
+                    onChange={(e) => {
+                      const next = Number(e.target.value)
+                      void triggerSim('speed', next)
+                    }}
+                  >
+                    <option value={1000}>1.0s / ball</option>
+                    <option value={2000}>2.0s / ball</option>
+                    <option value={3000}>3.0s / ball</option>
+                    <option value={5000}>5.0s / ball</option>
+                  </select>
+                </label>
               </div>
             </div>
 
@@ -132,6 +251,8 @@ export function AdminPage() {
                 <dd>{statusData.alembic_revision ?? 'none'}</dd>
                 <dt>Simulator</dt>
                 <dd>{statusData.simulator_status}</dd>
+                <dt>Active WS Clients</dt>
+                <dd>{statusData.ws_active_connections ?? 0}</dd>
               </dl>
             </div>
           </>

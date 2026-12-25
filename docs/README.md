@@ -6,7 +6,7 @@
 | **Last reviewed** | 2026-12-25 |
 | **Competition** | India AI Open by AccioJob — Round 2 (Full Stack Developer · Build · Solo) |
 | **Project** | Krikbuzz Live (`demo` always-live cricket match centre with AI) |
-| **Phase** | Foundation (`8cc2704`) & M1 Auth (`1a21354`) merged on `main`; M2 Scoring Engine implemented on `feat/scoring-engine` (PR open); M3–M6 & cloud deploy planned |
+| **Phase** | Foundation (`8cc2704`), M1 Auth (`1a21354`), & M2 Scoring (`ae707c9`) merged on `main`; M3 Simulator, WS Hub & Live UI implemented on `feat/live-simulator-websocket` (PR open); M4–M6 & cloud deploy planned |
 | **Primary sources** | [PROBLEM_STATEMENT.md](../initial-doc/PROBLEM_STATEMENT.md), [ROUND_2_RULES_AND_BUILD_GUIDE.md](../initial-doc/ROUND_2_RULES_AND_BUILD_GUIDE.md) |
 | **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Demo cycle leaderboard semantics, Over numbering (1-indexed vs 0-indexed), Primary LLM quota ceiling |
 

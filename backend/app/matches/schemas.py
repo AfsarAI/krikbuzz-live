@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MatchScoreboardSummary(BaseModel):
@@ -127,8 +127,13 @@ class ExtrasBreakdownResponse(BaseModel):
     """Detailed extras breakdown on the scoreboard endpoint."""
 
     total: int
-    wides: int
-    no_balls: int
+    wides: int = Field(description="Sum of extra_runs on wide deliveries.")
+    no_balls: int = Field(
+        description=(
+            "Sum of raw extra_runs on no-ball deliveries so "
+            "sum(batter_runs) + extras.total == runs."
+        )
+    )
     byes: int
     leg_byes: int
     penalties: int
@@ -156,8 +161,8 @@ class BowlerStatsResponse(BaseModel):
     maidens: int
     runs_conceded: int
     wickets: int
-    wides: int
-    no_balls: int
+    wides: int = Field(description="Total wide extra_runs conceded by the bowler.")
+    no_balls: int = Field(description="Count of no-ball deliveries bowled by the bowler.")
     economy: float
 
 

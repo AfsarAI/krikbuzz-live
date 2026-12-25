@@ -1,4 +1,4 @@
-.PHONY: help db-up db-down db-logs migrate bootstrap-admin backend-dev backend-test backend-lint backend-format frontend-dev frontend-check frontend-build api-up check
+.PHONY: help db-up db-down db-logs migrate seed-demo bootstrap-admin backend-dev backend-test backend-lint backend-format frontend-dev frontend-check frontend-build api-up check
 
 help:
 	@echo "Krikbuzz Live — Developer Commands"
@@ -7,6 +7,7 @@ help:
 	@echo "  make db-logs         Tail PostgreSQL logs"
 	@echo "  make api-up          Build and start db + api via Docker Compose"
 	@echo "  make migrate         Run Alembic migrations to head"
+	@echo "  make seed-demo       Idempotently seed canonical demo T10 match"
 	@echo "  make bootstrap-admin Provision an admin account (reads ADMIN_EMAIL/ADMIN_PASSWORD or prompts)"
 	@echo "  make backend-dev     Run FastAPI locally with auto-reload"
 	@echo "  make backend-test    Run backend pytest suite"
@@ -30,6 +31,9 @@ api-up:
 
 migrate:
 	cd backend && uv run alembic upgrade head
+
+seed-demo:
+	cd backend && uv run python scripts/seed_demo.py
 
 bootstrap-admin:
 	cd backend && uv run python scripts/bootstrap_admin.py

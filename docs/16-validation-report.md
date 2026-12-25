@@ -2,10 +2,10 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Living Blueprint — Foundation & M1 Merged (`main`), M2 Scoring Engine Verified (`feat/scoring-engine`, PR open) |
+| **Status** | Living Blueprint — Foundation, M1 & M2 Merged (`main`), M3 Simulator & WebSocket Hub Verified (`feat/live-simulator-websocket`, PR open) |
 | **Last reviewed** | 2026-12-25 |
-| **Scope** | Cross-document audit of `docs/README.md` + `docs/01` through `docs/15` (with M1 merge + M2 sync) |
-| **Implementation Started?** | **YES** — Foundation (`8cc2704`) & M1 Auth (`1a21354`) merged on `main`; M2 Scoring Engine on `feat/scoring-engine` (`56/56` Pytest passing) |
+| **Scope** | Cross-document audit of `docs/README.md` + `docs/01` through `docs/15` (with M2 merge + M3 sync) |
+| **Implementation Started?** | **YES** — Foundation (`8cc2704`), M1 (`1a21354`), M2 (`ae707c9`) merged; M3 on `feat/live-simulator-websocket` (`66/66` Pytest + 50-WS loopback benchmark + desktop/mobile browser E2E passing) |
 | **Original Sources Modified?** | **NO** — `initial-doc/` untouched |
 
 ---
@@ -87,7 +87,7 @@ See full list of 10 items in [15-architecture-decision-records.md](15-architectu
 
 ## 5. Recommended Next Step
 
-After reviewing and merging the open M2 PR (`feat/scoring-engine`):
-1. Implement **M3 — Looping `demo` Ball Simulator, Admin `POST /api/matches/:id/simulate`, and Native WebSocket Hub (`/ws?matchId=<id>&since=<seq>`)** using the `BUFFERING → DRAINING → LIVE` replay handoff.
-2. Add an idempotent `seed_demo.py` script alongside the simulator (`pg_try_advisory_lock` leader safety) and verify 50 concurrent WS clients.
-3. Confirm remaining owner decisions (deadline, hosting Option A vs C, LLM keys, moderation outage policy) before live cloud deployment.
+After reviewing and merging the open M3 PR (`feat/live-simulator-websocket`):
+1. Implement **M4 — Over-Run Predictions (`0-5`, `6-10`, `11+`), Transactional Over Locking, Atomic Settlement (`10 / 3 / 0`), and Live Leaderboard**.
+2. Wire Predictions & Leaderboard tabs inside `MatchCentrePage.tsx` and publish `prediction_scored` over the existing `EventBroker` / `WebSocketHub`.
+3. Provision cloud hosting (OCI VM + Caddy + Cloudflare Pages) and re-run `backend/scripts/ws_load_test.py` against the public `wss://` URL.

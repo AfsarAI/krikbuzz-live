@@ -3,7 +3,7 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 4 (Schema Design) enforcing Tier 1 (Official Contract & Scoring Rules) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [05-api-specification.md](05-api-specification.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [07-ai-system-design.md](07-ai-system-design.md) |
 | **Open decisions** | Demo retention pruning policy (keep last 20,000 deliveries vs keep all on OCI 200 GB disk), cumulative vs per-cycle leaderboard default, 1-indexed `over_number` confirmation |
@@ -413,8 +413,10 @@ erDiagram
 
 ### 4.1 Legal Delivery Accounting
 - `is_legal = (extras_type NOT IN ('wide', 'no_ball'))`.
-- **Byes (`bye`) and leg-byes (`leg_bye`) ARE legal deliveries** (they increment legal ball count and add to `total_runs`, NOT `batter_runs` and NOT bowler's runs conceded!).
-- **Wides (`wide`) and no-balls (`no_ball`) are NOT legal deliveries** (do NOT increment `legal_balls`, DO add to `total_runs` and bowler's runs conceded).
+- **Byes (`bye`), leg-byes (`leg_bye`), and penalties (`penalty`) ARE legal deliveries** (they increment `legal_balls` and team `total_runs`, never `batter_runs` or bowler's `runs_conceded` — only `batter_runs`, which is `0` for `bye`/`leg_bye`, is charged to the bowler).
+- **Wides (`wide`) and no-balls (`no_ball`) are NOT legal deliveries** (do NOT increment `legal_balls`, DO add to team `total_runs`), with distinct bowler and extras accounting matching MCC Law 21 and `backend/app/matches/scoring.py`:
+  - **`wide`:** bowler concedes the full wide `extra_runs` (`runs_conceded += extra_runs`); `bowler.wides` and `extras.wides` both sum wide `extra_runs`. Not counted as a ball faced by the batter.
+  - **`no_ball`:** bowler concedes **`batter_runs + 1`** (the 1-run no-ball penalty plus runs off the bat); any additional `extra_runs - 1` (byes/leg-byes off the no-ball) stay in team extras only and are **not** charged to the bowler. `extras.no_balls` sums raw `extra_runs` so the reconciliation invariant `SUM(batter_runs) + extras.total == runs` always holds. `bowler.no_balls` counts no-ball deliveries (`+= 1`, not runs). Counted as a ball faced by the batter.
 - **Overs display formula** (never use float arithmetic `legal_balls / 6` as `1.6`!):
   - `completed_overs = legal_balls // 6`
   - `balls_in_current_over = legal_balls % 6`

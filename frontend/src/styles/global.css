@@ -1129,6 +1129,273 @@ pre,
   }
 }
 
+/* Live Match Centre & Admin Simulator Controls */
+.scoreboard-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.feed-panel,
+.scorecard-panel {
+  padding: 18px;
+}
+
+.filter-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.filter-pill {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.filter-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.filter-pill.active {
+  background: var(--accent-emerald-tint);
+  border-color: var(--accent-emerald-bright);
+  color: var(--accent-emerald-bright);
+}
+
+.ball-feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ball-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
+.ball-chip {
+  flex-shrink: 0;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 6px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.ball-chip-dot {
+  background: var(--bg-surface-raised);
+  color: var(--text-muted);
+}
+
+.ball-chip-run {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-primary);
+}
+
+.ball-chip-four {
+  background: rgba(14, 165, 233, 0.18);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.ball-chip-six {
+  background: var(--accent-emerald-tint);
+  color: var(--accent-emerald-bright);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+
+.ball-chip-wicket {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+}
+
+.ball-chip-extra {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+.ball-row-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.ball-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.ball-over-label {
+  font-size: 0.78rem;
+  color: var(--accent-emerald-bright);
+}
+
+.ball-matchup {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.ball-replayed-tag {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.ball-row-text {
+  font-size: 0.94rem;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.ball-row-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin: 4px 0 0;
+}
+
+.scorecard-section {
+  margin-bottom: 14px;
+}
+
+.scorecard-heading {
+  font-size: 1.05rem;
+  margin: 0 0 4px;
+}
+
+.scorecard-subheading {
+  font-size: 0.9rem;
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  min-width: 420px;
+}
+
+.stats-table th,
+.stats-table td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.stats-table th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.table-sub {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.table-empty {
+  color: var(--text-muted);
+  text-align: center;
+  padding: 18px 0;
+}
+
+.overs-strip {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.over-card {
+  min-width: 68px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.over-card-num {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.over-card-runs {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.over-card-meta {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.sim-controls-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.sim-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .feed-panel,
+  .scorecard-panel {
+    padding: 12px;
+  }
+
+  .ball-row {
+    gap: 10px;
+    padding: 10px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

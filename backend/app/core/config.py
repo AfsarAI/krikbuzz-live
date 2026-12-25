@@ -58,10 +58,17 @@ class Settings(BaseSettings):
     auth_login_rate_limit: int = Field(default=15, ge=1, le=1000)
     auth_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
 
-    # Reserved for upcoming simulator, AI, and push vertical slices.
+    # Demo simulator & native WebSocket hub configuration
+    demo_match_id: str = "demo"
     demo_simulator_enabled: bool = False
     demo_simulator_interval_ms: int = Field(default=3000, ge=500, le=10000)
     demo_overs_per_innings: int = Field(default=10, ge=1, le=50)
+    ws_send_queue_size: int = Field(default=128, ge=16, le=2048)
+    ws_replay_buffer_size: int = Field(default=512, ge=32, le=4096)
+    ws_replay_chunk_size: int = Field(default=200, ge=10, le=500)
+    ws_heartbeat_interval_seconds: float = Field(default=25.0, ge=1.0, le=120.0)
+    ws_send_timeout_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
+    ws_max_connections_per_ip: int = Field(default=100, ge=1, le=1000)
     redis_url: str = ""
 
     @field_validator("cors_origins", mode="before")
