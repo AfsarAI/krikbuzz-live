@@ -22,6 +22,7 @@ from app.core.logging import configure_logging, request_id_ctx
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.security import PasswordService
 from app.health.router import router as health_router
+from app.matches.router import router as matches_router
 
 logger = logging.getLogger(__name__)
 
@@ -157,9 +158,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(auth_router)
     application.include_router(admin_router)
+    application.include_router(matches_router)
 
     # Planned future vertical slices:
-    # application.include_router(matches_router)       # /api/matches/*
     # application.include_router(simulator_router)     # /api/matches/:id/simulate
     # application.include_router(realtime_router)      # WS /ws
     # application.include_router(predictions_router)   # /api/matches/:id/predictions, /leaderboard

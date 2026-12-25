@@ -40,12 +40,12 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
   },
   {
     id: 'live-feed',
-    name: 'Deterministic Scoring & Demo Simulator',
-    tier: 'M2 · 12 pts',
-    status: 'planned',
+    name: 'Deterministic Scoring Engine & Match APIs',
+    tier: 'M2 Live / M3 Sim',
+    status: 'live',
     description:
-      'Monotonic per-match sequence counter under PostgreSQL row locks, legal-ball over math (X.Y), running score snapshots, and looping demo T10 simulator.',
-    endpoints: 'GET /api/matches · /:id/balls · POST /simulate',
+      'PostgreSQL matches/innings/deliveries schema, pure legal-ball scoring engine, SELECT FOR UPDATE sequencing, and GET /api/matches, /balls?since=<seq>, and /scoreboard routes. Simulator loop (POST /simulate) planned for M3.',
+    endpoints: 'GET /api/matches · /:id/balls · /:id/scoreboard',
     route: '/matches/demo',
   },
   {
