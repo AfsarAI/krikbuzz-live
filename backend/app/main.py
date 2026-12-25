@@ -71,6 +71,12 @@ def _create_lifespan(
             __version__,
             settings.environment,
         )
+        if settings.redis_url.strip() and isinstance(broker, InMemoryBroker):
+            logger.warning(
+                "REDIS_URL is configured, but InMemoryBroker is active (Redis Pub/Sub "
+                "is not yet implemented). Run with a single worker (--workers 1) until "
+                "the Redis broker is enabled."
+            )
         db_check = await db_manager.check_health()
         if db_check.ok:
             logger.info(

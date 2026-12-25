@@ -8,7 +8,7 @@ import json
 import logging
 import time
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -17,6 +17,8 @@ from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy import func, select
 
 from app.core.database import DatabaseManager
+from app.core.exceptions import AppError
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.matches.models import Delivery, Innings, Match
 from app.realtime.broker import EventBroker, EventCallback
 from app.realtime.events import (
@@ -48,13 +50,15 @@ class ClientConnection:
     user_id: uuid.UUID | None
     send_queue: asyncio.Queue[str]
     state: ConnState = "BUFFERING"
-    buffer: list[tuple[int | None, str]] = field(default_factory=list)
+    buffer: deque[tuple[int | None, str]] = field(default_factory=deque)
     last_sent_seq: int = 0
     evicted: bool = False
     eviction_code: int = 1000
     eviction_reason: str = ""
+    counted_disconnect: bool = False
     evicted_event: asyncio.Event = field(default_factory=asyncio.Event)
     last_send_at: float = field(default_factory=time.monotonic)
+    last_recv_at: float = field(default_factory=time.monotonic)
     callback: EventCallback | None = None
 
 
@@ -72,6 +76,9 @@ class WebSocketHub:
         heartbeat_interval_seconds: float = 25.0,
         send_timeout_seconds: float = 5.0,
         max_connections_per_ip: int = 100,
+        handshake_failure_limit: int = 30,
+        handshake_failure_window_seconds: int = 60,
+        handshake_failure_max_keys: int = 10_000,
         replay_loader: ReplayLoader | None = None,
     ) -> None:
         self._db = db
@@ -82,16 +89,88 @@ class WebSocketHub:
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.send_timeout_seconds = send_timeout_seconds
         self.max_connections_per_ip = max_connections_per_ip
+        self.handshake_failure_limit = handshake_failure_limit
+        self.handshake_failure_window_seconds = handshake_failure_window_seconds
+        self._handshake_failure_max_keys = handshake_failure_max_keys
         self._replay_loader = replay_loader or self._default_replay_loader
 
         self._rooms: dict[str, set[ClientConnection]] = defaultdict(set)
         self._ip_counts: dict[str, int] = defaultdict(int)
+        self._handshake_failure_limiter = SlidingWindowRateLimiter(
+            max_keys=handshake_failure_max_keys
+        )
+        self._handshake_failure_blocked_until: dict[str, float] = {}
         self.total_evictions: int = 0
+        self.total_disconnects: int = 0
         self.total_connections_accepted: int = 0
         self.total_frames_sent: int = 0
 
     def active_connection_count(self) -> int:
         return sum(len(room) for room in self._rooms.values())
+
+    def can_accept_ip(self, client_ip: str) -> bool:
+        """Return whether `client_ip` is currently below the per-IP connection cap."""
+        return self._ip_counts.get(client_ip, 0) < self.max_connections_per_ip
+
+    def _try_reserve_ip(self, client_ip: str) -> bool:
+        if self._ip_counts.get(client_ip, 0) >= self.max_connections_per_ip:
+            return False
+        self._ip_counts[client_ip] += 1
+        return True
+
+    def _release_ip(self, client_ip: str) -> None:
+        if self._ip_counts.get(client_ip, 0) > 1:
+            self._ip_counts[client_ip] -= 1
+        else:
+            self._ip_counts.pop(client_ip, None)
+
+    def is_handshake_blocked(self, client_ip: str) -> bool:
+        """Return True if `client_ip` is temporarily blocked after repeated bad handshakes."""
+        blocked_until = self._handshake_failure_blocked_until.get(client_ip)
+        if blocked_until is None:
+            return False
+        if time.monotonic() >= blocked_until:
+            self._handshake_failure_blocked_until.pop(client_ip, None)
+            return False
+        return True
+
+    def record_handshake_failure(
+        self,
+        client_ip: str,
+        *,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
+    ) -> bool:
+        """Record a failed handshake attempt; return False once the IP becomes rate-limited."""
+        limiter = rate_limiter or self._handshake_failure_limiter
+        try:
+            limiter.check(
+                f"ws_handshake_fail:{client_ip}",
+                limit=self.handshake_failure_limit,
+                window_seconds=self.handshake_failure_window_seconds,
+            )
+            return True
+        except AppError as exc:
+            now = time.monotonic()
+            retry_after_raw = exc.details.get("retry_after_seconds", 1) if exc.details else 1
+            retry_after = max(1, int(retry_after_raw))
+            if (
+                len(self._handshake_failure_blocked_until) >= self._handshake_failure_max_keys
+                and client_ip not in self._handshake_failure_blocked_until
+            ):
+                expired = [
+                    ip
+                    for ip, until in self._handshake_failure_blocked_until.items()
+                    if now >= until
+                ]
+                for ip in expired:
+                    del self._handshake_failure_blocked_until[ip]
+                while (
+                    len(self._handshake_failure_blocked_until) >= self._handshake_failure_max_keys
+                ):
+                    oldest_ip = next(iter(self._handshake_failure_blocked_until))
+                    del self._handshake_failure_blocked_until[oldest_ip]
+            self._handshake_failure_blocked_until[client_ip] = now + retry_after
+            return False
 
     def get_metrics(self) -> dict[str, Any]:
         return {
@@ -99,6 +178,7 @@ class WebSocketHub:
             "connections_by_match": {mid: len(room) for mid, room in self._rooms.items()},
             "total_connections_accepted": self.total_connections_accepted,
             "total_evictions": self.total_evictions,
+            "total_disconnects": self.total_disconnects,
             "total_frames_sent": self.total_frames_sent,
         }
 
@@ -151,21 +231,40 @@ class WebSocketHub:
             ]
             return events, earliest_seq
 
-    def _evict(self, conn: ClientConnection, *, code: int, reason: str) -> None:
+    def _evict(
+        self,
+        conn: ClientConnection,
+        *,
+        code: int,
+        reason: str,
+        count_as_eviction: bool = True,
+    ) -> None:
         if conn.evicted:
             return
         conn.evicted = True
         conn.eviction_code = code
         conn.eviction_reason = reason
-        self.total_evictions += 1
+        if count_as_eviction:
+            self.total_evictions += 1
+            logger.warning(
+                "Evicting WebSocket client conn_id=%s match_id=%s code=%d reason=%s",
+                conn.conn_id,
+                conn.match_id,
+                code,
+                reason,
+            )
+        else:
+            if not conn.counted_disconnect:
+                conn.counted_disconnect = True
+                self.total_disconnects += 1
+            logger.debug(
+                "WebSocket client disconnected conn_id=%s match_id=%s code=%d reason=%s",
+                conn.conn_id,
+                conn.match_id,
+                code,
+                reason,
+            )
         conn.evicted_event.set()
-        logger.warning(
-            "Evicting WebSocket client conn_id=%s match_id=%s code=%d reason=%s",
-            conn.conn_id,
-            conn.match_id,
-            code,
-            reason,
-        )
 
     def _make_callback(self, conn: ClientConnection) -> EventCallback:
         def on_event(event_seq: int | None, raw_json: str) -> None:
@@ -195,7 +294,6 @@ class WebSocketHub:
         callback = self._make_callback(conn)
         conn.callback = callback
         self._rooms[conn.match_id].add(conn)
-        self._ip_counts[conn.client_ip] += 1
         self._broker.subscribe(conn.match_id, callback)
         self.total_connections_accepted += 1
 
@@ -208,10 +306,6 @@ class WebSocketHub:
             room.discard(conn)
             if not room:
                 del self._rooms[conn.match_id]
-        if self._ip_counts.get(conn.client_ip, 0) > 1:
-            self._ip_counts[conn.client_ip] -= 1
-        else:
-            self._ip_counts.pop(conn.client_ip, None)
 
     async def _enqueue_replay(self, conn: ClientConnection, raw_json: str) -> bool:
         try:
@@ -237,7 +331,12 @@ class WebSocketHub:
         except TimeoutError:
             self._evict(conn, code=4008, reason="slow_consumer")
         except (WebSocketDisconnect, RuntimeError, OSError):
-            self._evict(conn, code=1001, reason="client_disconnected")
+            self._evict(
+                conn,
+                code=1001,
+                reason="client_disconnected",
+                count_as_eviction=False,
+            )
         except asyncio.CancelledError:
             raise
 
@@ -247,6 +346,8 @@ class WebSocketHub:
                 await asyncio.sleep(self.heartbeat_interval_seconds)
                 if conn.evicted:
                     return
+                if conn.state != "LIVE":
+                    continue
                 idle = time.monotonic() - conn.last_send_at
                 if idle >= self.heartbeat_interval_seconds:
                     try:
@@ -257,10 +358,34 @@ class WebSocketHub:
         except asyncio.CancelledError:
             raise
 
-    async def _replay_and_go_live(self, conn: ClientConnection, *, since: int) -> bool:
-        high_water_seq = since
-        conn.last_sent_seq = since
+    async def _replay_and_go_live(
+        self,
+        conn: ClientConnection,
+        *,
+        since: int,
+        latest_seq: int | None = None,
+    ) -> bool:
+        effective_since = since
         history_truncated = False
+        if latest_seq is not None and since > latest_seq:
+            # Clamp ahead-of-head cursors instead of silently dropping all future balls.
+            effective_since = latest_seq
+            history_truncated = True
+            ok = await self._enqueue_replay(
+                conn,
+                serialize_event(
+                    build_error_event(
+                        "SINCE_AHEAD_OF_HEAD",
+                        f"Cursor since={since} exceeds latest seq={latest_seq}; "
+                        f"resuming from seq={latest_seq}",
+                    )
+                ),
+            )
+            if not ok:
+                return False
+
+        high_water_seq = effective_since
+        conn.last_sent_seq = effective_since
         first_chunk = True
 
         # Step 2 & 3: Stream persisted rows strictly ascending while live events buffer.
@@ -272,7 +397,9 @@ class WebSocketHub:
                 first_chunk,
             )
             if first_chunk:
-                history_truncated = earliest_seq is not None and (since + 1) < earliest_seq
+                history_truncated = history_truncated or (
+                    earliest_seq is not None and (effective_since + 1) < earliest_seq
+                )
                 first_chunk = False
             if not events:
                 break
@@ -289,53 +416,98 @@ class WebSocketHub:
                 high_water_seq = seq
                 conn.last_sent_seq = seq
 
-        # Step 4: Drain buffer and flip to LIVE atomically (zero awaits inside switch!).
+        # Step 4: Drain buffer in FIFO order (chunked when larger than send_queue) and
+        # flip BUFFERING -> DRAINING -> LIVE atomically with zero awaits inside the switch.
+        replay_complete_sent = False
         deadline = time.monotonic() + self.send_timeout_seconds
         while True:
             if conn.evicted:
                 return False
-            needed = 1 + len(conn.buffer)
-            if needed > conn.send_queue.maxsize or len(conn.buffer) > self.max_buffer_size:
-                self._evict(conn, code=4008, reason="slow_consumer")
+            if len(conn.buffer) > self.max_buffer_size:
+                self._evict(conn, code=4008, reason="replay_buffer_overflow")
                 return False
+
+            # Drop leading already-replayed balls before sizing outbound queue demand.
+            while (
+                conn.buffer
+                and conn.buffer[0][0] is not None
+                and conn.buffer[0][0] <= conn.last_sent_seq
+            ):
+                conn.buffer.popleft()
+
+            extra_frame = 0 if replay_complete_sent else 1
+            needed = extra_frame + len(conn.buffer)
             free = conn.send_queue.maxsize - conn.send_queue.qsize()
-            if free >= needed:
+
+            if needed <= conn.send_queue.maxsize and free >= needed:
                 # === ATOMIC SINGLE-LOOP-TURN SECTION (ZERO awaits) ===
                 conn.state = "DRAINING"
-                conn.send_queue.put_nowait(
-                    serialize_event(
-                        build_replay_complete_event(
-                            replayed_through_seq=high_water_seq,
-                            history_truncated=history_truncated,
+                if not replay_complete_sent:
+                    conn.send_queue.put_nowait(
+                        serialize_event(
+                            build_replay_complete_event(
+                                replayed_through_seq=high_water_seq,
+                                history_truncated=history_truncated,
+                            )
                         )
                     )
-                )
-                pending_balls = sorted(
-                    (
-                        item
-                        for item in conn.buffer
-                        if item[0] is not None and item[0] > high_water_seq
-                    ),
-                    key=lambda item: item[0],  # type: ignore[arg-type,return-value]
-                )
-                pending_other = [item for item in conn.buffer if item[0] is None]
-                for event_seq, raw_json in pending_balls:
-                    assert event_seq is not None
-                    if event_seq > conn.last_sent_seq:
-                        conn.send_queue.put_nowait(raw_json)
+                while conn.buffer:
+                    event_seq, raw_json = conn.buffer.popleft()
+                    if event_seq is not None:
+                        if event_seq <= conn.last_sent_seq or event_seq <= high_water_seq:
+                            continue
                         conn.last_sent_seq = event_seq
                         high_water_seq = event_seq
-                for _, raw_json in pending_other:
                     conn.send_queue.put_nowait(raw_json)
-                conn.buffer.clear()
                 conn.state = "LIVE"
                 return True
+
+            if needed > conn.send_queue.maxsize:
+                # Emit replay_complete once before chunk-draining so interleaved non-ball
+                # events stay strictly after replay_complete and preserve exact FIFO order.
+                if not replay_complete_sent:
+                    ok = await self._enqueue_replay(
+                        conn,
+                        serialize_event(
+                            build_replay_complete_event(
+                                replayed_through_seq=high_water_seq,
+                                history_truncated=history_truncated,
+                            )
+                        ),
+                    )
+                    if not ok:
+                        return False
+                    replay_complete_sent = True
+
+                chunk_limit = max(1, conn.send_queue.maxsize // 2)
+                chunk: list[tuple[int | None, str]] = []
+                while conn.buffer and len(chunk) < chunk_limit:
+                    chunk.append(conn.buffer.popleft())
+                for event_seq, raw_json in chunk:
+                    if conn.evicted:
+                        return False
+                    if event_seq is not None:
+                        if event_seq <= conn.last_sent_seq or event_seq <= high_water_seq:
+                            continue
+                        ok = await self._enqueue_replay(conn, raw_json)
+                        if not ok:
+                            return False
+                        conn.last_sent_seq = event_seq
+                        high_water_seq = event_seq
+                    else:
+                        ok = await self._enqueue_replay(conn, raw_json)
+                        if not ok:
+                            return False
+                deadline = time.monotonic() + self.send_timeout_seconds
+                continue
+
             if time.monotonic() >= deadline:
                 self._evict(conn, code=4008, reason="slow_consumer")
                 return False
             await asyncio.sleep(0.01)
 
-    async def _reject(self, websocket: WebSocket, *, code: int, error_code: str, msg: str) -> None:
+    async def reject(self, websocket: WebSocket, *, code: int, error_code: str, msg: str) -> None:
+        """Accept briefly to emit a structured error frame, then close with `code`."""
         await websocket.accept()
         with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
             await websocket.send_text(serialize_event(build_error_event(error_code, msg)))
@@ -350,10 +522,12 @@ class WebSocketHub:
         since: int,
         client_ip: str,
         user_id: uuid.UUID | None = None,
+        latest_seq: int | None = None,
     ) -> None:
         """Accept, replay missed deliveries gap-free, and stream live events."""
-        if self._ip_counts.get(client_ip, 0) >= self.max_connections_per_ip:
-            await self._reject(
+        # Reserve the per-IP slot synchronously before any await to prevent TOCTOU bursts.
+        if not self._try_reserve_ip(client_ip):
+            await self.reject(
                 websocket,
                 code=4029,
                 error_code="TOO_MANY_CONNECTIONS",
@@ -361,76 +535,136 @@ class WebSocketHub:
             )
             return
 
-        await websocket.accept()
-        conn = ClientConnection(
-            conn_id=uuid.uuid4().hex[:12],
-            websocket=websocket,
-            match_id=match_id,
-            client_ip=client_ip,
-            user_id=user_id,
-            send_queue=asyncio.Queue(maxsize=self.send_queue_size),
-        )
-        # Step 1: Subscribe in BUFFERING mode strictly BEFORE querying PostgreSQL.
-        self._register(conn)
-        writer_task = asyncio.create_task(self._writer_loop(conn), name=f"ws-writer-{conn.conn_id}")
-        heartbeat_task = asyncio.create_task(
-            self._heartbeat_loop(conn), name=f"ws-hb-{conn.conn_id}"
-        )
-
-        async def _reader() -> None:
-            while not conn.evicted:
-                raw_msg = await websocket.receive_text()
-                try:
-                    parsed = json.loads(raw_msg)
-                except ValueError:
-                    continue
-                if isinstance(parsed, dict) and parsed.get("type") == "ping":
-                    try:
-                        conn.send_queue.put_nowait(serialize_event(build_pong_event()))
-                    except asyncio.QueueFull:
-                        self._evict(conn, code=4008, reason="slow_consumer")
-                        return
-
+        conn: ClientConnection | None = None
+        writer_task: asyncio.Task[None] | None = None
+        heartbeat_task: asyncio.Task[None] | None = None
         reader_task: asyncio.Task[None] | None = None
         evict_task: asyncio.Task[bool] | None = None
+        replay_task: asyncio.Task[bool] | None = None
         try:
-            caught_up = await self._replay_and_go_live(conn, since=since)
+            await websocket.accept()
+            conn = ClientConnection(
+                conn_id=uuid.uuid4().hex[:12],
+                websocket=websocket,
+                match_id=match_id,
+                client_ip=client_ip,
+                user_id=user_id,
+                send_queue=asyncio.Queue(maxsize=self.send_queue_size),
+            )
+            # Step 1: Subscribe in BUFFERING mode strictly BEFORE querying PostgreSQL.
+            self._register(conn)
+
+            async def _reader() -> None:
+                try:
+                    while not conn.evicted:
+                        raw_msg = await websocket.receive_text()
+                        conn.last_recv_at = time.monotonic()
+                        try:
+                            parsed = json.loads(raw_msg)
+                        except ValueError:
+                            continue
+                        if not isinstance(parsed, dict):
+                            continue
+                        msg_type = parsed.get("type")
+                        if msg_type == "ping":
+                            pong_payload = serialize_event(build_pong_event())
+                            if conn.state == "LIVE":
+                                try:
+                                    conn.send_queue.put_nowait(pong_payload)
+                                except asyncio.QueueFull:
+                                    self._evict(conn, code=4008, reason="slow_consumer")
+                                    return
+                            else:
+                                with contextlib.suppress(asyncio.QueueFull):
+                                    conn.send_queue.put_nowait(pong_payload)
+                        elif msg_type == "pong":
+                            conn.last_recv_at = time.monotonic()
+                except WebSocketDisconnect:
+                    self._evict(
+                        conn,
+                        code=1000,
+                        reason="client_disconnected",
+                        count_as_eviction=False,
+                    )
+                except RuntimeError:
+                    if conn.evicted:
+                        return
+                    raise
+
+            writer_task = asyncio.create_task(
+                self._writer_loop(conn), name=f"ws-writer-{conn.conn_id}"
+            )
+            heartbeat_task = asyncio.create_task(
+                self._heartbeat_loop(conn), name=f"ws-hb-{conn.conn_id}"
+            )
+            reader_task = asyncio.create_task(_reader(), name=f"ws-reader-{conn.conn_id}")
+            evict_task = asyncio.create_task(
+                conn.evicted_event.wait(), name=f"ws-evict-{conn.conn_id}"
+            )
+            replay_task = asyncio.create_task(
+                self._replay_and_go_live(conn, since=since, latest_seq=latest_seq),
+                name=f"ws-replay-{conn.conn_id}",
+            )
+
+            done, _ = await asyncio.wait(
+                {replay_task, reader_task, evict_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            caught_up = False
+            if replay_task in done:
+                if not replay_task.cancelled():
+                    caught_up = replay_task.result()
+            else:
+                replay_task.cancel()
+                await asyncio.gather(replay_task, return_exceptions=True)
+
+            if reader_task in done and not reader_task.cancelled():
+                exc = reader_task.exception()
+                if exc is not None:
+                    raise exc
+
             if caught_up and not conn.evicted:
-                reader_task = asyncio.create_task(_reader(), name=f"ws-reader-{conn.conn_id}")
-                evict_task = asyncio.create_task(conn.evicted_event.wait())
-                done, pending = await asyncio.wait(
+                done_live, _ = await asyncio.wait(
                     {reader_task, evict_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
-                for task in pending:
-                    task.cancel()
-                await asyncio.gather(*pending, return_exceptions=True)
-                for task in done:
-                    if task is reader_task and not task.cancelled():
-                        exc = task.exception()
-                        if exc is not None and not isinstance(exc, WebSocketDisconnect):
-                            raise exc
+                if reader_task in done_live and not reader_task.cancelled():
+                    exc = reader_task.exception()
+                    if exc is not None:
+                        raise exc
 
-            if conn.evicted:
+            if conn.evicted and conn.eviction_code >= 4000:
                 with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
                     await websocket.close(code=conn.eviction_code, reason=conn.eviction_reason)
         except WebSocketDisconnect:
-            pass
+            if conn is not None:
+                self._evict(
+                    conn,
+                    code=1000,
+                    reason="client_disconnected",
+                    count_as_eviction=False,
+                )
         except Exception:
+            conn_id = conn.conn_id if conn is not None else "pre-accept"
             logger.exception(
                 "Unexpected WebSocket error conn_id=%s match_id=%s",
-                conn.conn_id,
-                conn.match_id,
+                conn_id,
+                match_id,
             )
             with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
                 await websocket.close(code=1011, reason="internal_error")
         finally:
-            conn.evicted = True
-            self._unregister(conn)
-            for bg_task in (writer_task, heartbeat_task, reader_task, evict_task):
-                if bg_task is not None and not bg_task.done():
+            if conn is not None:
+                conn.evicted = True
+                self._unregister(conn)
+            self._release_ip(client_ip)
+            tasks = [
+                t
+                for t in (replay_task, writer_task, heartbeat_task, reader_task, evict_task)
+                if t is not None
+            ]
+            for bg_task in tasks:
+                if not bg_task.done():
                     bg_task.cancel()
-            await asyncio.gather(
-                *[t for t in (writer_task, heartbeat_task, reader_task, evict_task) if t],
-                return_exceptions=True,
-            )
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
