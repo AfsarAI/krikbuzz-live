@@ -25,9 +25,10 @@ class DatabaseCheck(BaseModel):
 
 
 class ModuleCheck(BaseModel):
-    """Status placeholder for future subsystems not active in the foundation slice."""
+    """Status report for an operational subsystem (e.g., demo simulator)."""
 
     status: Literal["ok", "not_configured", "error"]
+    detail: str | None = None
 
 
 class ReadinessChecks(BaseModel):

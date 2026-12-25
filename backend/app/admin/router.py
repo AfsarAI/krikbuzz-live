@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_admin
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
 class AdminStatusResponse(BaseModel):
-    """Server-verified admin session and real database readiness snapshot."""
+    """Server-verified admin session and real database/simulator/WS readiness snapshot."""
 
     status: Literal["ok", "degraded"]
     user_id: uuid.UUID
@@ -27,7 +27,8 @@ class AdminStatusResponse(BaseModel):
     environment: str
     database_status: Literal["ok", "error"]
     alembic_revision: str | None
-    simulator_status: Literal["not_configured"]
+    simulator_status: str
+    ws_active_connections: int = 0
 
 
 @router.get(
@@ -40,11 +41,13 @@ class AdminStatusResponse(BaseModel):
     ),
 )
 async def get_admin_status(
+    request: Request,
     admin_user: User = Depends(require_admin),
     settings: Settings = Depends(get_app_settings),
     db: DatabaseManager = Depends(get_db_manager),
 ) -> AdminStatusResponse:
     db_health = await db.check_health()
+    sim_status, sim_detail = request.app.state.simulator.get_health_status()
     return AdminStatusResponse(
         status="ok" if db_health.ok else "degraded",
         user_id=admin_user.id,
@@ -53,5 +56,6 @@ async def get_admin_status(
         environment=settings.environment,
         database_status="ok" if db_health.ok else "error",
         alembic_revision=db_health.alembic_revision,
-        simulator_status="not_configured",
+        simulator_status=sim_status if sim_detail == "disabled" else f"{sim_status}:{sim_detail}",
+        ws_active_connections=request.app.state.ws_hub.active_connection_count(),
     )

@@ -23,6 +23,11 @@ from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.security import PasswordService
 from app.health.router import router as health_router
 from app.matches.router import router as matches_router
+from app.realtime.broker import InMemoryBroker
+from app.realtime.hub import WebSocketHub
+from app.realtime.router import router as realtime_router
+from app.simulator.router import router as simulator_router
+from app.simulator.service import SimulatorManager
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,9 @@ def _create_lifespan(
     password_service: PasswordService,
     rate_limiter: SlidingWindowRateLimiter,
     jwt_secret: str,
+    broker: InMemoryBroker,
+    ws_hub: WebSocketHub,
+    simulator: SimulatorManager,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -54,6 +62,9 @@ def _create_lifespan(
         app.state.password_service = password_service
         app.state.rate_limiter = rate_limiter
         app.state.jwt_secret = jwt_secret
+        app.state.broker = broker
+        app.state.ws_hub = ws_hub
+        app.state.simulator = simulator
         logger.info(
             "Starting %s v%s (environment=%s)",
             settings.app_name,
@@ -72,11 +83,14 @@ def _create_lifespan(
                 "Database not reachable at startup; /api/health/ready will report 503 "
                 "until PostgreSQL becomes available."
             )
+        if settings.demo_simulator_enabled:
+            simulator.start(settings.demo_match_id)
         try:
             yield
         finally:
+            await simulator.shutdown()
             await db_manager.dispose()
-            logger.info("Shutdown complete; database pool disposed.")
+            logger.info("Shutdown complete; simulator stopped and database pool disposed.")
 
     return lifespan
 
@@ -93,6 +107,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     rate_limiter = SlidingWindowRateLimiter()
     jwt_secret = _resolve_jwt_secret(resolved_settings)
+    broker = InMemoryBroker()
+    ws_hub = WebSocketHub(
+        db=db_manager,
+        broker=broker,
+        send_queue_size=resolved_settings.ws_send_queue_size,
+        max_buffer_size=resolved_settings.ws_replay_buffer_size,
+        replay_chunk_size=resolved_settings.ws_replay_chunk_size,
+        heartbeat_interval_seconds=resolved_settings.ws_heartbeat_interval_seconds,
+        send_timeout_seconds=resolved_settings.ws_send_timeout_seconds,
+        max_connections_per_ip=resolved_settings.ws_max_connections_per_ip,
+    )
+    simulator = SimulatorManager(
+        db=db_manager,
+        broker=broker,
+        managed_match_id=resolved_settings.demo_match_id,
+    )
 
     docs_url = "/docs" if resolved_settings.enable_docs else None
     redoc_url = "/redoc" if resolved_settings.enable_docs else None
@@ -114,6 +144,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             password_service,
             rate_limiter,
             jwt_secret,
+            broker,
+            ws_hub,
+            simulator,
         ),
     )
 
@@ -123,6 +156,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.password_service = password_service
     application.state.rate_limiter = rate_limiter
     application.state.jwt_secret = jwt_secret
+    application.state.broker = broker
+    application.state.ws_hub = ws_hub
+    application.state.simulator = simulator
 
     application.add_middleware(
         CORSMiddleware,
@@ -159,10 +195,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(admin_router)
     application.include_router(matches_router)
+    application.include_router(simulator_router)
+    application.include_router(realtime_router)
 
     # Planned future vertical slices:
-    # application.include_router(simulator_router)     # /api/matches/:id/simulate
-    # application.include_router(realtime_router)      # WS /ws
     # application.include_router(predictions_router)   # /api/matches/:id/predictions, /leaderboard
     # application.include_router(chat_router)          # /api/matches/:id/chat
     # application.include_router(ai_router)            # /api/matches/:id/ask
