@@ -40,21 +40,21 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
   },
   {
     id: 'live-feed',
-    name: 'Deterministic Scoring Engine & Match APIs',
-    tier: 'M2 Live / M3 Sim',
+    name: 'Deterministic Scoring Engine & Demo Simulator',
+    tier: 'M2 / M3 · 12 pts',
     status: 'live',
     description:
-      'PostgreSQL matches/innings/deliveries schema, pure legal-ball scoring engine, SELECT FOR UPDATE sequencing, and GET /api/matches, /balls?since=<seq>, and /scoreboard routes. Simulator loop (POST /simulate) planned for M3.',
-    endpoints: 'GET /api/matches · /:id/balls · /:id/scoreboard',
+      'PostgreSQL matches/innings/deliveries schema, pure legal-ball scoring engine, idempotent demo seeding, advisory-locked simulator loop, and admin POST /simulate controls.',
+    endpoints: 'GET /api/matches · /:id/balls · /:id/scoreboard · POST /simulate',
     route: '/matches/demo',
   },
   {
     id: 'realtime',
     name: 'WebSocket Hub & Gap-Free Replay',
     tier: 'M3 · 20 pts',
-    status: 'planned',
+    status: 'live',
     description:
-      'Native raw JSON WebSockets using BUFFERING -> DRAINING -> LIVE handoff so reconnecting clients receive every missed delivery in order.',
+      'Native raw JSON WebSockets using BUFFERING -> DRAINING -> LIVE handoff, bounded per-client queues, slow-client eviction (4008), heartbeats, and live Match Centre UI.',
     endpoints: 'WS /ws?matchId=<id>&since=<seq>',
     route: '/matches/demo',
   },

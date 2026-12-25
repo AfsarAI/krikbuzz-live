@@ -13,6 +13,19 @@ export function buildApiUrl(path: string): string {
   return `${env.apiBaseUrl}${normalizedPath}`
 }
 
+export function buildWsUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  if (env.wsBaseUrl) {
+    return `${env.wsBaseUrl}${normalizedPath}`
+  }
+  if (env.apiBaseUrl) {
+    const wsBase = env.apiBaseUrl.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://')
+    return `${wsBase}${normalizedPath}`
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${window.location.host}${normalizedPath}`
+}
+
 export const backendDocsUrl = `${env.apiBaseUrl}/docs`
 export const backendRedocUrl = `${env.apiBaseUrl}/redoc`
 export const backendOpenApiUrl = `${env.apiBaseUrl}/openapi.json`
