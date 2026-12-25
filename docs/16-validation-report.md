@@ -2,10 +2,10 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Living Blueprint — Foundation Merged (`main`), M1 Users/Auth/RBAC Implemented (`feat/auth-database`) |
-| **Last reviewed** | 2026-12-23 |
-| **Scope** | Cross-document audit of `docs/README.md` + `docs/01` through `docs/15` (with M1 sync) |
-| **Implementation Started?** | **YES** — Initial Foundation merged (`8cc2704`) + M1 Auth & Users DB on `feat/auth-database` (29/29 Pytest passing) |
+| **Status** | Living Blueprint — Foundation & M1 Merged (`main`), M2 Scoring Engine Verified (`feat/scoring-engine`, PR open) |
+| **Last reviewed** | 2026-12-25 |
+| **Scope** | Cross-document audit of `docs/README.md` + `docs/01` through `docs/15` (with M1 merge + M2 sync) |
+| **Implementation Started?** | **YES** — Foundation (`8cc2704`) & M1 Auth (`1a21354`) merged on `main`; M2 Scoring Engine on `feat/scoring-engine` (`56/56` Pytest passing) |
 | **Original Sources Modified?** | **NO** — `initial-doc/` untouched |
 
 ---
@@ -50,7 +50,7 @@
 - [x] Testing strategy maps directly to evaluation criteria with **zero fabricated results**.
 - [x] Documents are internally consistent (10 tables, 1-indexed `over`, `cycle_number`, `pwdlib` + `PyJWT`, Groq Dec 22 limits, OCI A1 halved limits).
 - [x] Official deadline discrepancy (`26 Dec` vs `27 Dec`) preserved and flagged.
-- [x] No application implementation started; `initial-doc/` untouched.
+- [x] `initial-doc/` untouched; verified implementation status separated cleanly (`Implemented` / `Tested` / `Passing` / `Not implemented` / `Not deployed`).
 
 ---
 
@@ -85,9 +85,9 @@ See full list of 10 items in [15-architecture-decision-records.md](15-architectu
 
 ---
 
-## 5. Suggested Next Step
+## 5. Recommended Next Step
 
-Once you review and (optionally) edit any documents in `docs/`:
-1. Reply with your edits/approvals (especially **Hosting Option A vs C**, **OCI card availability**, **LLM keys**, **Over numbering**, and **Leaderboard scope**).
-2. We will re-read all `docs/*.md`, detect and validate your edits, resolve any cross-document ripples, and mark approved docs accordingly.
-3. Only after explicit approval, begin **Phase 1 — Repository & Infrastructure Foundation** (fresh `git init`, `.gitignore`, `.env.example`, Docker Compose skeleton, `GET /api/health`, and OCI VM provisioning).
+After reviewing and merging the open M2 PR (`feat/scoring-engine`):
+1. Implement **M3 — Looping `demo` Ball Simulator, Admin `POST /api/matches/:id/simulate`, and Native WebSocket Hub (`/ws?matchId=<id>&since=<seq>`)** using the `BUFFERING → DRAINING → LIVE` replay handoff.
+2. Add an idempotent `seed_demo.py` script alongside the simulator (`pg_try_advisory_lock` leader safety) and verify 50 concurrent WS clients.
+3. Confirm remaining owner decisions (deadline, hosting Option A vs C, LLM keys, moderation outage policy) before live cloud deployment.
