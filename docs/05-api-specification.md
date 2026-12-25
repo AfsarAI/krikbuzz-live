@@ -111,7 +111,7 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 ---
 
-### 3.4 `GET /api/matches`
+### 3.4 `GET /api/matches` *(Implemented — M2)*
 - **Auth:** None
 - **Response `200 OK`:**
 ```json
@@ -145,11 +145,11 @@ Every path, HTTP method, query parameter, request field, and response field mand
   ]
 }
 ```
-> *Open Decision A7:* Wrapper `{ "matches": [...] }` matches `{ "balls": [...] }`. Confirm owner preference before coding.
+> *Open Decision A7:* Wrapper `{ "matches": [...] }` matches `{ "balls": [...] }`. Returns `{"matches": []}` honestly when no matches are seeded (demo simulator seeding belongs to M3).
 
 ---
 
-### 3.5 `GET /api/matches/:id/balls?since=<seq>&limit=<n>`
+### 3.5 `GET /api/matches/:id/balls?since=<seq>&limit=<n>` *(Implemented — M2)*
 - **Auth:** None
 - **Query Params:**
   - `since` (integer ≥ 0, default `0`): return deliveries with `seq > since`.
@@ -367,8 +367,8 @@ Every path, HTTP method, query parameter, request field, and response field mand
 | `GET` | `/api/health/ready` | Public | **Implemented** | Checks PostgreSQL `SELECT 1`, latency, and `alembic_revision` (`503` if DB down); reports `simulator: "not_configured"` until M2 |
 | `GET` | `/api/auth/me` | Bearer | **Implemented (M1)** | Returns current active `UserPublic` object (`password_hash` excluded) |
 | `GET` | `/api/admin/status` | Admin | **Implemented (M1)** | Minimal RBAC verification endpoint (`401`/`403`/`200`) returning real DB/env status (no fake metrics) |
-| `GET` | `/api/matches/:id` | Public | Planned | Detailed match state, current scoreboard, batters/bowlers, open prediction over |
-| `GET` | `/api/matches/:id/scoreboard` | Public | Planned | Full batting scorecard, bowling figures, fall of wickets, over-by-over chart data |
+| `GET` | `/api/matches/:id` | Public | **Implemented (M2)** | Detailed match state, current scoreboard, `open_prediction_over`, current-cycle `innings_list` |
+| `GET` | `/api/matches/:id/scoreboard` | Public | **Implemented (M2)** | Authoritative batting scorecard, bowling figures, extras breakdown, fall of wickets, over-by-over summary (`?cycle=&innings=`) |
 | `GET` | `/api/matches/:id/chat?limit=50&before=<iso>` | Public | Planned | Cursor-paginated approved chat history |
 | `GET` | `/api/matches/:id/predictions/me` | Bearer | Planned | Authenticated fan's predictions (pending + scored) and total score |
 | `GET` | `/api/matches/:id/summaries` | Public | Planned | Persisted G2 3-highlight innings summaries |

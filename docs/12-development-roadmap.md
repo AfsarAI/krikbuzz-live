@@ -40,22 +40,22 @@ flowchart LR
 - **Relevant Tests:** `T-API-01` *(Passed)*.
 - **Risks:** OCI A1 "out of host capacity" → mitigate immediately by starting early and testing AMD Micro fallback.
 
-### Phase 2 — Database Schema & Authentication (10 pts) *(M1 Users, Auth & RBAC Implemented; Remaining 9 Tables Pending M2–M6)*
+### Phase 2 — Database Schema & Authentication (10 pts) *(Merged — PR #2 `1a21354`; Remaining 6 Tables Pending M3–M6)*
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 22 Dec Night / 23 Dec Morning
-- **Objectives:** SQLAlchemy 2.0 async `users` model + Alembic migration (`20261223_0002`), `scripts/bootstrap_admin.py` (no auto-seeded default admin), `pwdlib[argon2]` hashing with semaphore, `PyJWT` (`HS256` pinned), `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `get_current_user` & `require_admin`, `GET /api/admin/status`, and React `/login`, `/signup`, `/profile`, `/admin` UI. Remaining 9 domain tables (`matches` through `ai_usage_logs`) will be added incrementally alongside their vertical slices.
+- **Objectives:** SQLAlchemy 2.0 async `users` model + Alembic migration (`20261223_0002`), `scripts/bootstrap_admin.py` (no auto-seeded default admin), `pwdlib[argon2]` hashing with semaphore, `PyJWT` (`HS256` pinned), `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `get_current_user` & `require_admin`, `GET /api/admin/status`, and React `/login`, `/signup`, `/profile`, `/admin` UI.
 - **Dependencies:** Phase 1.
-- **Status (2026-12-23):** Implemented on `feat/auth-database` with 29/29 Pytest tests passing against live PostgreSQL 16.
-- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-04` *(Passed)*; `T-AUTH-05` *(Passed on `/api/admin/status`; `/simulate` pending M2)*.
+- **Status (2026-12-25):** Reviewed, hardened (rate limiter per-key window tracking + `max_keys` cap, `23505`-scoped `IntegrityError`, `optional_user` revocation check, `sanitizeNextPath` guard), verified (`30/30` Pytest), and merged into `main` via PR #2 (`1a21354`).
+- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-04` *(Passed)*; `T-AUTH-05` *(Passed on `/api/admin/status`; `/simulate` pending Phase 4)*.
 - **Risks:** Argon2 memory spike on 1 GB Micro VM → semaphore + tunable `ARGON2_MEMORY_COST_KIB`.
 
-### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts)
+### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts) *(Implemented — `feat/scoring-engine`, PR open)*
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 23 Dec Morning
-- **Objectives:** Pure Python `scoring/` package (legal vs illegal balls, `overs_display`, run rate, target/RRR, batting/bowling aggregates, over-run summation, prediction bucket helper), transactional `record_delivery()` using `SELECT ... FOR UPDATE` on `matches`, running totals (`cumulative_*`), `cycle_number` rollover logic, `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/scoreboard`, `GET /api/matches/:id/balls?since=<seq>`.
+- **Objectives:** `matches`, `innings`, and `deliveries` SQLAlchemy models + migration (`20261225_0003`), pure Python `app/matches/scoring.py` (legal vs illegal balls, `overs_display`, CRR/RRR, batting/bowling/extras/over-wise/FoW aggregates, strike rotation incl. MCC 2022 Law 18.11), transactional `record_delivery()` using `SELECT ... FOR UPDATE` on `matches`, `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/scoreboard`, `GET /api/matches/:id/balls?since=<seq>`.
 - **Dependencies:** Phase 2.
-- **Expected Outputs:** Bulletproof scoring engine + REST read endpoints.
-- **Acceptance Criteria:** Wides/no-balls never increment `legal_balls`; byes/leg-byes increment `legal_balls` & team runs only; `cumulative_*` matches SQL `SUM/COUNT`; concurrent inserts produce strictly gap-free `seq`.
-- **Relevant Tests:** `T-SCORE-01` through `T-SCORE-06`.
-- **Risks:** Subtle cricket edge cases (run-out on non-striker, wide+wicket stumping, partial final over, loop rollover resetting score but NOT `seq`). Unit-test exhaustively before Phase 4!
+- **Status (2026-12-25):** Implemented on `feat/scoring-engine` (PR open for review, not yet merged). Verified with `56/56` Pytest tests against live PostgreSQL 16 (including 16-writer concurrency, rollback, constraints, innings rollover), `alembic upgrade/downgrade/upgrade` + `alembic check`, and Docker Compose smoke tests. Demo loop `cycle_number` rollover and `POST /simulate` remain in Phase 4 (M3).
+- **Acceptance Criteria:** Wides/no-balls never increment `legal_balls`; byes/leg-byes/penalties increment `legal_balls` & team runs only; `cumulative_*` matches SQL `SUM/COUNT`; concurrent inserts produce strictly gap-free `seq`.
+- **Relevant Tests:** `T-SCORE-01`..`T-SCORE-04`, `T-SCORE-06` *(Passed)*; `T-SCORE-05` *(innings rollover Passed; demo cycle rollover Planned for M3)*.
+- **Risks:** Rare no-ball + bye combo currently attributes `extra_runs` to bowler under single `extra_runs` column; documented for review.
 
 ### Phase 4 — Demo Match Simulator & Admin Control
 - **Priority:** P0 | **Est.:** 2 hrs | **Target:** 23 Dec Midday

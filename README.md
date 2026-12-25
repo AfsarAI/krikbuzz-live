@@ -9,13 +9,13 @@
 A real-time, mobile-first cricket match centre powered by WebSockets and AI, engineered for **India AI Open Round 2** *(Full Stack Developer · Build · Solo)*.
 
 <p>
-  <img src="https://img.shields.io/badge/Status-M1_Auth_%26_Users_DB-10b981?style=flat-square" alt="Status: M1 Auth and Users Database" />
+  <img src="https://img.shields.io/badge/Status-M2_Scoring_Engine-10b981?style=flat-square" alt="Status: M2 Scoring Engine" />
   <img src="https://img.shields.io/badge/India_AI_Open-Round_2_Build-10b981?style=flat-square" alt="Competition: India AI Open Round 2" />
   <img src="https://img.shields.io/badge/Frontend-React_19_%2B_Vite_%2B_TS-0ea5e9?style=flat-square" alt="Frontend: React 19, Vite, TypeScript" />
   <img src="https://img.shields.io/badge/Backend-FastAPI_%2B_Python_3.12-0ea5e9?style=flat-square" alt="Backend: FastAPI, Python 3.12" />
   <img src="https://img.shields.io/badge/Data-PostgreSQL_16_(Alembic)-0ea5e9?style=flat-square" alt="Database: PostgreSQL 16 and Alembic" />
   <img src="https://img.shields.io/badge/Auth-Argon2id_%2B_PyJWT_HS256-10b981?style=flat-square" alt="Auth: Argon2id and PyJWT HS256" />
-  <img src="https://img.shields.io/badge/M2--M6-Planned-f59e0b?style=flat-square" alt="M2 through M6: Planned" />
+  <img src="https://img.shields.io/badge/M3--M6-Planned-f59e0b?style=flat-square" alt="M3 through M6: Planned" />
 </p>
 
 <p>
@@ -33,11 +33,11 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
 
 ---
 
-> **Current Phase — Foundation Merged + M1 Auth & Users DB (`feat/auth-database`)**
+> **Current Phase — M1 Merged (`main`) + M2 Scoring Engine (`feat/scoring-engine`)**
 >
-> The initial foundation is merged on `main` (`8cc2704`). This milestone adds the **PostgreSQL `users` schema** (`20261223_0002`), **Argon2id + pinned `HS256` JWT authentication** (`POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`), **server-side RBAC** (`GET /api/admin/status`), **auth rate limiting**, **secure CLI admin provisioning** (`backend/scripts/bootstrap_admin.py`), and **React auth UI** (`/login`, `/signup`, `/profile`, `/admin`).
+> Foundation (PR #1, `8cc2704`) and **M1 Auth & Users DB** (PR #2, `1a21354`) are merged on `main`. This branch implements **M2**: PostgreSQL `matches`, `innings`, and `deliveries` tables (`20261225_0003`), a pure deterministic cricket scoring engine (`backend/app/matches/scoring.py`), transactional `SELECT ... FOR UPDATE` delivery sequencing (`backend/app/matches/service.py`), and REST endpoints (`GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=<seq>`, `GET /api/matches/:id/scoreboard`).
 >
-> Cricket scoring, the `demo` simulator, WebSocket replay, predictions, chat moderation, AI commentary/Q&A, PWA offline cache, Web Push, and cloud deployment remain **planned and not yet implemented**. See [Current Project Status](#current-project-status).
+> The looping `demo` simulator, `POST /api/matches/:id/simulate`, WebSocket replay hub, predictions, chat moderation, AI commentary/Q&A, PWA offline cache, Web Push, and cloud deployment remain **planned and not yet implemented**. See [Current Project Status](#current-project-status).
 
 ---
 
@@ -57,12 +57,12 @@ India watches cricket on its phone. When a wicket falls or a six clears the rope
 
 ## Core Features
 
-All capabilities below are **planned** for implementation once the architecture docs are approved. None are implemented yet.
+Status distinguishes **Implemented** backend slices from **Planned** features not yet built.
 
 | # | Feature | Tier | Key Planned Behavior | Status |
 |---:|---|---|---|---|
-| 1 | **Real-time live scoreboard** | M2 | Runs, wickets, legal-ball overs (`X.Y`), CRR, target, RRR, derived strictly from persisted deliveries | Planned |
-| 2 | **Ball-by-ball commentary feed** | M2 / M6(a) | Ordered delivery log with batter, bowler, extras, wickets, running score, and filter pills (`All`, `4s/6s`, `W`, `Extras`) | Planned |
+| 1 | **Real-time live scoreboard** | M2 | Runs, wickets, legal-ball overs (`X.Y`), CRR, target, RRR, derived strictly from persisted deliveries | Backend API Implemented *(UI/WS Planned)* |
+| 2 | **Ball-by-ball commentary feed** | M2 / M6(a) | Ordered delivery log with batter, bowler, extras, wickets, running score, and filter pills (`All`, `4s/6s`, `W`, `Extras`) | Delivery Log & REST Replay Implemented *(Sim/AI/UI Planned)* |
 | 3 | **WebSocket-powered live updates** | M3 | Native `/ws?matchId=<id>&since=<seq>` JSON fan-out targeting `< 1s` latency across 50+ concurrent clients | Planned |
 | 4 | **Gap-free reconnection & replay** | M3 | Persist-before-broadcast with monotonic `seq`, `since=<seq>` catch-up, dedupe, and client gap self-healing | Planned |
 | 5 | **Over-run predictions** | M4 | Predict `0-5`, `6-10`, or `11+` before an over starts; DB-locked against duplicates; scored `10` exact / `3` adjacent / `0` otherwise | Planned |
@@ -419,16 +419,17 @@ krikbuzz-live/
 │   ├── scripts/
 │   │   ├── entrypoint.sh              # Runs `alembic upgrade head` before Uvicorn
 │   │   └── bootstrap_admin.py         # Secure CLI admin provisioning (env / getpass)
-│   ├── alembic.ini & alembic/         # Async runner + 0001 baseline + 0002 users table
+│   ├── alembic.ini & alembic/         # Async runner + 0001 baseline + 0002 users + 0003 matches/innings/deliveries
 │   ├── app/
 │   │   ├── main.py                    # App factory, CORS, request-ID middleware, lifespan
-│   │   ├── models.py                  # Central ORM model registry (Base, User)
+│   │   ├── models.py                  # Central ORM model registry (Base, User, Match, Innings, Delivery)
 │   │   ├── core/                      # config, database, dependencies, exceptions, logging, security, rate_limit
 │   │   ├── health/                    # GET /api/health & GET /api/health/ready
 │   │   ├── auth/                      # User model, schemas, service, RBAC deps, /api/auth/*
 │   │   ├── admin/                     # GET /api/admin/status (require_admin RBAC gate)
-│   │   └── (matches, scoring, simulator, realtime, predictions, chat, ai, notifications) [Planned]
-│   └── tests/                         # [Exists] unit/, contract/, integration/ Pytest suites (29 tests)
+│   │   ├── matches/                   # Match/Innings/Delivery models, pure scoring.py, service.py, /api/matches/*
+│   │   └── (simulator, realtime, predictions, chat, ai, notifications) [Planned]
+│   └── tests/                         # [Exists] unit/, contract/, integration/ Pytest suites (56 tests)
 └── frontend/                          # [Exists] React 19 + Vite 8 + TypeScript app
     ├── package.json & package-lock.json
     ├── vite.config.ts                 # Dev server on :5173 + `/api` proxy to :8000
@@ -518,9 +519,9 @@ Open `http://localhost:5173`. Use `/signup`, `/login`, `/profile`, `/admin`, and
 
 ```bash
 cd backend
-uv run alembic current          # Check applied revision (20261223_0002 head)
+uv run alembic current          # Check applied revision (20261225_0003 head)
 uv run alembic upgrade head     # Apply migrations
-uv run alembic downgrade 20261223_0001  # Verify users migration rollback
+uv run alembic downgrade 20261223_0002  # Verify M2 migration rollback
 ```
 
 ### 7. Lint, test, and build checks
@@ -584,10 +585,10 @@ The Round 2 rules require keeping the live link running from submission through 
 Planned 12-phase execution sequence from [`docs/12-development-roadmap.md`](docs/12-development-roadmap.md):
 
 - [x] Initial repository analysis and foundation blueprint
-- [x] **M1 Authentication, Users DB & RBAC (`feat/auth-database`):** `users` table (`20261223_0002`), Argon2id + pinned `HS256` JWT, signup/login/me, rate limiting, `bootstrap_admin.py`, `GET /api/admin/status`, and React auth flows
+- [x] **M1 Authentication, Users DB & RBAC (Merged PR #2, `1a21354`):** `users` table (`20261223_0002`), Argon2id + pinned `HS256` JWT, signup/login/me, rate limiting (hardened per-key window & `max_keys` bound), `bootstrap_admin.py`, `GET /api/admin/status`, and React auth flows
+- [x] **M2 Cricket Delivery Model & Deterministic Scoring Engine (`feat/scoring-engine` — PR open):** `matches`/`innings`/`deliveries` tables (`20261225_0003`), pure scoring engine, `SELECT ... FOR UPDATE` monotonic sequencing, and `GET /api/matches`, `/:id`, `/:id/balls?since=`, `/:id/scoreboard`
 - [ ] **Phase 1 (Partially complete):** Local Docker Compose (`db` + `api`), `.env.example`, `.gitignore`, health/readiness, and React shell merged on `main` (`8cc2704`); cloud VM + Caddy provisioning pending
-- [ ] Remaining domain tables (`matches`, `innings`, `deliveries`, `predictions`, `chat_messages`, etc.), deterministic cricket scoring engine, and read APIs (`M2`)
-- [ ] Looping `demo` ball simulator and admin control endpoint (`POST /api/matches/:id/simulate`)
+- [ ] Looping `demo` ball simulator and admin control endpoint (`POST /api/matches/:id/simulate`) (`M3`)
 - [ ] WebSocket hub, gap-free replay, and early live deployment (`M3`)
 - [ ] Over-run predictions, atomic settlement, and live leaderboard (`M4`)
 - [ ] Fan chat, `5 / 10s` rate limiting, and 2-layer moderation (`M5`)
@@ -654,20 +655,19 @@ The challenge evaluates building an always-live, mobile-first cricket match cent
 
 ## Current Project Status
 
-**Current phase: Foundation Merged + M1 Auth & Users DB (`feat/auth-database`)**
+**Current phase: M1 Merged (`main`) + M2 Scoring Engine (`feat/scoring-engine`)**
 
 - **Implemented:**
   - Foundation (merged on `main` at `8cc2704`): `.gitignore`, `.env.example`, `docker-compose.yml`, `Makefile`, FastAPI app factory, structured JSON logs, centralized error envelope, CORS, async SQLAlchemy 2.0 `Base`, Alembic baseline `20261223_0001`, `/api/health`, `/api/health/ready`, React 19 + Vite shell with live connectivity indicator and `/system`.
-  - M1 Auth & Users DB (`feat/auth-database`): `users` ORM model + migration `20261223_0002` (DB-enforced lowercase/trimmed email, unique email + functional index, `CHECK` constraints for role/name/email), `pwdlib[argon2]` semaphore-bounded hashing, pinned `HS256` `PyJWT`, in-process auth rate limiting, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/admin/status` (`require_admin` fresh DB lookup), `backend/scripts/bootstrap_admin.py`, and React `/login`, `/signup`, `/profile`, `/admin` UI via `AuthContext` (`localStorage` Bearer token revalidated via `/api/auth/me`).
-- **Tested and passing:**
-  - Backend: Ruff lint & format check (`34` files clean), **29/29 Pytest tests** (0 warnings), including real PostgreSQL 16 constraint, concurrent duplicate-signup race, RBAC revocation, and readiness tests.
-  - Database & Docker: `alembic upgrade head` → `downgrade 20261223_0001` → `upgrade head`; `docker compose up -d --build api` healthy at `20261223_0002`; live `curl` + `psql` + `bootstrap_admin.py` smoke checks passed with zero leaked secrets in API logs.
+  - M1 Auth & Users DB (merged via PR #2 at `1a21354`): `users` ORM model + migration `20261223_0002`, `pwdlib[argon2]`, pinned `HS256` `PyJWT`, hardened in-process `SlidingWindowRateLimiter` (per-key window tracking + strict `max_keys` bound), `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/admin/status`, `backend/scripts/bootstrap_admin.py`, and React `/login`, `/signup`, `/profile`, `/admin` UI.
+  - M2 Delivery Model & Scoring Engine (`feat/scoring-engine`): `matches`, `innings`, `deliveries` ORM models + migration `20261225_0003`, pure deterministic `app/matches/scoring.py` (independent of HTTP/DB/LLM), transactional `SELECT ... FOR UPDATE` delivery persistence (`app/matches/service.py`), and `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=<seq>`, `GET /api/matches/:id/scoreboard`.
+- **Tested and passing (2026-12-25):**
+  - Backend: Ruff lint & format check (`44` files clean), **56/56 Pytest tests** (pure scoring unit tests, auth/security unit tests, PostgreSQL 16 constraint/rollback/concurrency/rollover integration tests, and API contract tests).
+  - Database & Docker: `alembic upgrade head` → `downgrade 20261223_0002` → `upgrade head` + `alembic check` (`No new upgrade operations detected`); `docker compose up -d --build db api` healthy at `20261225_0003`; live `curl` smoke checks (`/api/health`, `/api/health/ready`, `/api/matches`, `404` on missing match balls) passed with zero errors or leaked secrets.
   - Frontend: `npm run typecheck`, `npm run lint`, and `npm run build` passed.
-- **Partially implemented:**
-  - Phase 1 roadmap (local foundation complete; cloud VM / Caddy / Cloudflare Pages deployment not started).
-- **Planned / Not started:**
-  - Remaining 9 tables (`matches` through `ai_usage_logs`), scoring engine, `demo` ball simulator, WebSocket hub & replay, predictions/leaderboard, moderated chat, AI commentary/Ask/summary, PWA/offline cache, Web Push, Redis Pub/Sub G1, CI workflows, and public hosting.
-- **Recommended next phase:** Implement **M2 — Match/Innings/Deliveries Schema, Deterministic Scoring Engine & Looping `demo` Simulator**, followed immediately by **M3 — Native WebSocket Hub & Replay**.
+- **Not implemented / Not deployed:**
+  - Remaining 6 tables (`innings_summaries`, `predictions`, `chat_messages`, `push_subscriptions`, `ai_commentary_cache`, `ai_usage_logs`), `demo` ball simulator & `POST /api/matches/:id/simulate`, WebSocket hub & replay (`M3`), predictions/leaderboard (`M4`), moderated chat (`M5`), AI commentary/Ask/summary (`M6`), live match frontend data binding, PWA/offline cache, Web Push, Redis Pub/Sub G1, CI workflows, and public cloud deployment.
+- **Recommended next phase:** Implement **M3 — Looping `demo` Ball Simulator, Admin `POST /api/matches/:id/simulate`, and Native WebSocket Hub with Replay (`BUFFERING → DRAINING → LIVE`)**.
 
 Key open decisions requiring owner approval (full list in [`docs/15-architecture-decision-records.md`](docs/15-architecture-decision-records.md)):
 1. Submission deadline confirmation (`26 Dec` vs `27 Dec 2026`).

@@ -209,32 +209,35 @@ erDiagram
 | `updated_at` | `TIMESTAMPTZ` | NO | `now()` | From `TimestampMixin` (`onupdate=func.now()`) |
 
 - **Indexes:** Functional unique index `uq_users_email_lower` on `lower(email)` (defense in depth alongside `uq_users_email` and `ck_users_email_normalized`).
-- **Remaining 9 tables (`matches` through `ai_usage_logs`):** *Planned for subsequent vertical slices.*
+- **Remaining 6 tables (`innings_summaries` through `ai_usage_logs`):** *Planned for subsequent vertical slices (M3–M6).*
 
-### 3.2 `matches`
+### 3.2 `matches` *(Implemented — Migration `20261225_0003`)*
 - **Purpose:** Match configuration, live simulator control, and authoritative monotonic `seq` counter.
-- **Relationships:** 1:N to `innings`, `deliveries`, `predictions`, `chat_messages`, `innings_summaries`, `push_subscriptions`.
+- **Implemented ORM & migration:** `backend/app/matches/models.py` (`Match`), `backend/alembic/versions/20261225_0003_create_matches_innings_deliveries.py`.
+- **Relationships:** 1:N to `innings`, `deliveries` *(implemented)*; `predictions`, `chat_messages`, `innings_summaries`, `push_subscriptions` *(planned)*.
+- **Design note on teams/players:** Teams (`team_a`, `team_b`, `batting_team`, `bowling_team`) and player names (`batter`, `non_striker`, `bowler`, `dismissed_batter`, `fielder`) are stored as trimmed string columns rather than separate `teams`/`players` tables, preserving the lean 10-table architecture.
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|
-| `id` | `VARCHAR(64)` | NO | — | `PK` — slug such as `'demo'` (directly matches API `:id`) |
-| `title` | `VARCHAR(160)` | NO | — | e.g., `"IND XI vs AUS XI — Demo T10"` |
-| `team_a` | `VARCHAR(64)` | NO | — | e.g., `"IND XI"` |
-| `team_b` | `VARCHAR(64)` | NO | — | e.g., `"AUS XI"` |
+| `id` | `VARCHAR(64)` | NO | — | `PK` — slug such as `'demo'` (directly matches API `:id`), non-empty CHECK |
+| `title` | `VARCHAR(160)` | NO | — | Non-empty CHECK |
+| `team_a` | `VARCHAR(64)` | NO | — | Non-empty CHECK; distinct case-insensitively from `team_b` |
+| `team_b` | `VARCHAR(64)` | NO | — | Non-empty CHECK |
 | `overs_per_innings` | `SMALLINT` | NO | `10` | `CHECK (overs_per_innings BETWEEN 1 AND 50)` |
-| `status` | `VARCHAR(24)` | NO | `'live'` | `CHECK (status IN ('scheduled','live','innings_break','completed'))` |
+| `status` | `VARCHAR(24)` | NO | `'scheduled'` | `CHECK (status IN ('scheduled','live','innings_break','completed'))` |
 | `current_cycle` | `INT` | NO | `1` | Increments when `demo` loops back to Innings 1 (`>= 1`) |
 | `current_innings_number` | `SMALLINT` | NO | `1` | `CHECK (current_innings_number IN (1, 2))` |
-| `current_seq` | `BIGINT` | NO | `0` | Monotonic sequence authority (`SELECT ... FOR UPDATE`) |
-| `is_demo` | `BOOLEAN` | NO | `false` | `true` enables infinite looping |
-| `simulator_enabled` | `BOOLEAN` | NO | `false` | Controlled by admin `POST /api/matches/:id/simulate` |
+| `current_seq` | `BIGINT` | NO | `0` | Monotonic sequence authority (`SELECT ... FOR UPDATE`, `>= 0`) |
+| `is_demo` | `BOOLEAN` | NO | `false` | `true` enables infinite looping (M3 simulator) |
+| `simulator_enabled` | `BOOLEAN` | NO | `false` | Reserved for admin `POST /api/matches/:id/simulate` (M3) |
 | `simulator_interval_ms` | `INT` | NO | `3000` | `CHECK (simulator_interval_ms BETWEEN 500 AND 10000)` |
 | `last_ball_at` | `TIMESTAMPTZ` | YES | `NULL` | Heartbeat/watchdog checks staleness |
-| `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
-| `updated_at` | `TIMESTAMPTZ` | NO | `now()` | |
+| `created_at` | `TIMESTAMPTZ` | NO | `now()` | From `TimestampMixin` |
+| `updated_at` | `TIMESTAMPTZ` | NO | `now()` | From `TimestampMixin` |
 
-### 3.3 `innings`
+### 3.3 `innings` *(Implemented — Migration `20261225_0003`)*
 - **Purpose:** One row per innings within a match loop cycle; stores denormalized quick-read summary updated inside the ball commit transaction.
+- **Implemented ORM & migration:** `backend/app/matches/models.py` (`Innings`), `backend/alembic/versions/20261225_0003_create_matches_innings_deliveries.py`.
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|
@@ -242,9 +245,9 @@ erDiagram
 | `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
 | `cycle_number` | `INT` | NO | `1` | `>= 1` |
 | `innings_number` | `SMALLINT` | NO | — | `CHECK (innings_number IN (1, 2))` |
-| `batting_team` | `VARCHAR(64)` | NO | — | |
-| `bowling_team` | `VARCHAR(64)` | NO | — | |
-| `target_runs` | `INT` | YES | `NULL` | Set for Innings 2 (`innings_1.total_runs + 1`) |
+| `batting_team` | `VARCHAR(64)` | NO | — | Non-empty CHECK; distinct from `bowling_team` |
+| `bowling_team` | `VARCHAR(64)` | NO | — | Non-empty CHECK |
+| `target_runs` | `INT` | YES | `NULL` | Set for Innings 2 (`innings_1.total_runs + 1`), `>= 1` when present |
 | `total_runs` | `INT` | NO | `0` | `>= 0` (reconciles with `SUM(deliveries.total_runs)`) |
 | `wickets` | `SMALLINT` | NO | `0` | `CHECK (wickets BETWEEN 0 AND 10)` |
 | `legal_balls` | `INT` | NO | `0` | `>= 0` (reconciles with `COUNT(*) WHERE is_legal`) |
@@ -252,10 +255,17 @@ erDiagram
 | `started_at` | `TIMESTAMPTZ` | NO | `now()` | |
 | `ended_at` | `TIMESTAMPTZ` | YES | `NULL` | |
 
-- **Unique Constraint:** `UNIQUE (match_id, cycle_number, innings_number)`.
+- **Unique Constraint:** `UNIQUE (match_id, cycle_number, innings_number)` (`uq_innings_match_cycle_number`).
 
-### 3.4 `deliveries` (Core Event Log)
+### 3.4 `deliveries` (Core Event Log) *(Implemented — Migration `20261225_0003`)*
 - **Purpose:** Immutable persisted record for every single ball bowled (legal or illegal), ordered strictly by `seq`.
+- **Implemented ORM & migration:** `backend/app/matches/models.py` (`Delivery`), `backend/alembic/versions/20261225_0003_create_matches_innings_deliveries.py`.
+- **Additional DB CHECK invariants enforced in PostgreSQL:**
+  - `(is_legal AND legal_ball_number BETWEEN 1 AND 6) OR (NOT is_legal AND legal_ball_number IS NULL)`
+  - `extras_type NOT IN ('wide','bye','leg_bye') OR batter_runs = 0`
+  - `(extras_type = 'none' AND extra_runs = 0) OR (extras_type <> 'none' AND extra_runs >= 1)`
+  - `(is_wicket AND wicket_type IS NOT NULL AND dismissed_batter IS NOT NULL AND dismissed_batter IN (batter, non_striker)) OR (NOT is_wicket AND wicket_type IS NULL AND dismissed_batter IS NULL AND fielder IS NULL)`
+  - `wicket_type` domain uses `retired_out` (not `retired_hurt`) so every `is_wicket = true` row increments team wickets unambiguously.
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|

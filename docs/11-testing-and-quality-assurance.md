@@ -3,10 +3,10 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 1 (Evaluation Checklist) + Tier 4 (QA Engineering Plan) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [05-api-specification.md](05-api-specification.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [12-development-roadmap.md](12-development-roadmap.md) |
-| **Execution Status** | **Foundation + M1 Auth/RBAC Executed (29/29 Pytest passed on 2026-12-23)**; M2–M6 & load tests still *Planned* |
+| **Execution Status** | **Foundation + M1 Merged (`1a21354`) + M2 Scoring Executed (56/56 Pytest passed on 2026-12-25)**; M3–M6 & load tests still *Planned* |
 
 > **Strict Integrity Note:** Only executed tests are marked `Passed`. Every remaining test below stays `Planned (Not Yet Executed)` until run against the corresponding slice.
 
@@ -30,17 +30,17 @@
 
 | Rubric Area (Pts) | Test ID | Scenario | Expected Result / Pass Criteria | Status |
 |---|---|---|---|---|
-| **Auth & Roles (10)** | T-AUTH-01 | `POST /api/auth/signup` with `role: "admin"` in body | `201`, returned `user.role === "fan"`, password NOT in response, stored hash starts with `$argon2id$` | **Passed (2026-12-23)** |
-| | T-AUTH-02 | Duplicate signup email (case-insensitive) + 5 concurrent requests | `409 Conflict` (race returns `1 × 201`, `4 × 409`) | **Passed (2026-12-23)** |
-| | T-AUTH-03 | Login valid / invalid email / wrong password / disabled user | `200 { token, user }` / `401` generic error / `403` disabled | **Passed (2026-12-23)** |
-| | T-AUTH-04 | Protected route with missing, malformed, expired, `alg:none` JWT | `401 Unauthorized` | **Passed (2026-12-23)** |
-| | T-AUTH-05 | Admin RBAC: `GET /api/admin/status` (`fan` vs `admin` + immediate DB demotion); `POST /simulate` pending M2 | `403 Forbidden` (fan) vs `200` (admin); demoted JWT returns `403` | **Partial (`admin/status` Passed; `/simulate` Planned)** |
-| **Live Feed & Data Model (12)** | T-SCORE-01 | Legal balls (0, 1, 2, 3, 4, 6) | `legal_balls` increments, `overs_display` follows `0.1..0.6 → 1.0`, `run_rate = runs*6/legal_balls` | Planned |
-| | T-SCORE-02 | Wide + No-ball + Bye + Leg-bye edge sequence | Wide/NB do **NOT** increment `legal_balls`; Bye/LB **DO** increment `legal_balls` & team runs (not `batter_runs`!) | Planned |
-| | T-SCORE-03 | Run-out of non-striker, all-out at 10 wickets, Innings 2 target chase | Accurate wickets, bowler wicket attribution excludes run-out, innings closes immediately | Planned |
-| | T-SCORE-04 | `seq` monotonicity under 10 concurrent admin `step` calls | Strictly `1..N`, zero gaps, zero duplicates (`UNIQUE(match_id, seq)`) | Planned |
-| | T-SCORE-05 | Demo loop rollover (`cycle 1 → cycle 2`) | `seq` keeps rising strictly; `scoreboard` resets cleanly to `0/0 (0.0)` | Planned |
-| | T-SCORE-06 | `GET /api/matches/demo/balls?since=5` | Returns **only** `seq > 5` ascending; exact `{ "balls": [...] }` key | Planned |
+| **Auth & Roles (10)** | T-AUTH-01 | `POST /api/auth/signup` with `role: "admin"` in body | `201`, returned `user.role === "fan"`, password NOT in response, stored hash starts with `$argon2id$` | **Passed (2026-12-25)** |
+| | T-AUTH-02 | Duplicate signup email (case-insensitive) + 5 concurrent requests | `409 Conflict` (race returns `1 × 201`, `4 × 409`) | **Passed (2026-12-25)** |
+| | T-AUTH-03 | Login valid / invalid email / wrong password / disabled user | `200 { token, user }` / `401` generic error / `403` disabled | **Passed (2026-12-25)** |
+| | T-AUTH-04 | Protected route with missing, malformed, expired, `alg:none` JWT | `401 Unauthorized` | **Passed (2026-12-25)** |
+| | T-AUTH-05 | Admin RBAC: `GET /api/admin/status` (`fan` vs `admin` + immediate DB demotion); `POST /simulate` pending M3 | `403 Forbidden` (fan) vs `200` (admin); demoted JWT returns `403` | **Partial (`admin/status` Passed; `/simulate` Planned)** |
+| **Live Feed & Data Model (12)** | T-SCORE-01 | Legal balls (0, 1, 2, 3, 4, 6) | `legal_balls` increments, `overs_display` follows `0.1..0.5 → 1.0`, `run_rate = runs*6/legal_balls` | **Passed (2026-12-25)** |
+| | T-SCORE-02 | Wide + No-ball + Bye + Leg-bye + Penalty edge sequence | Wide/NB do **NOT** increment `legal_balls`; Bye/LB/Penalty **DO** increment `legal_balls` & team runs (not `batter_runs` or bowler conceded!) | **Passed (2026-12-25)** |
+| | T-SCORE-03 | Caught (MCC 2022 Law 18.11), run-out of non-striker, stumped off wide, all-out at 10 wickets, Innings 2 target chase | Accurate wickets, bowler wicket attribution excludes run-out, innings closes immediately | **Passed (2026-12-25)** |
+| | T-SCORE-04 | `seq` monotonicity under 16 concurrent `record_delivery` writers + rollback failure check | Strictly `1..16`, zero gaps, zero duplicates (`UNIQUE(match_id, seq)`), failed TX leaves zero partial state | **Passed (2026-12-25)** |
+| | T-SCORE-05 | Innings 1 → Innings 2 rollover (and future M3 demo loop `cycle 1 → cycle 2`) | `seq` keeps rising strictly across innings boundary (`1..9`); demo loop rollover pending M3 | **Partial (innings rollover Passed; demo cycle rollover Planned)** |
+| | T-SCORE-06 | `GET /api/matches/:id/balls?since=5&limit=2` + retention truncation flag | Returns **only** `seq > 5` ascending; exact `{ "balls": [...] }`, `has_more`, `history_truncated` | **Passed (2026-12-25)** |
 | **Realtime (20)** | T-WS-01 | Single client connects `/ws?matchId=demo&since=0` | Receives JSON frames with `"type": "ball"` and strictly increasing integer `"seq"` | Planned |
 | | T-WS-02 | Disconnect after `seq=10`, emit `11, 12, 13, 14`, reconnect `since=10` | Receives `11, 12, 13, 14` in order, then `15+` live; **0 gaps, 0 duplicates** | Planned |
 | | T-WS-03 | **Race-condition stress test:** reconnect `since=10` while rapid `step` loop injects `15, 16, 17` mid-replay | Exact sequence `11..17` with zero missing or duplicate `seq` | Planned |
