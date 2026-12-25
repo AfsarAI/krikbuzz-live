@@ -95,7 +95,15 @@ async def optional_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     token_payload = decode_access_token(credentials.credentials, jwt_secret)
-    return await get_active_user_by_id(session, token_payload.user_id)
+    user = await get_active_user_by_id(session, token_payload.user_id)
+    if user is None:
+        raise AppError(
+            code="INVALID_TOKEN",
+            message="Authentication token is no longer valid",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:

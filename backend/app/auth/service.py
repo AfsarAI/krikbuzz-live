@@ -59,11 +59,15 @@ async def register_user(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        raise AppError(
-            code="EMAIL_ALREADY_EXISTS",
-            message="An account with this email address already exists",
-            status_code=status.HTTP_409_CONFLICT,
-        ) from exc
+        orig = exc.orig
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if sqlstate == "23505":
+            raise AppError(
+                code="EMAIL_ALREADY_EXISTS",
+                message="An account with this email address already exists",
+                status_code=status.HTTP_409_CONFLICT,
+            ) from exc
+        raise
 
     await session.refresh(user)
     return user

@@ -153,6 +153,20 @@ def test_sliding_window_rate_limiter_enforces_limit_with_retry_after() -> None:
     limiter.check("login:5.6.7.8", limit=2, window_seconds=60)
 
 
+def test_sliding_window_rate_limiter_bounds_keys_and_respects_per_key_windows() -> None:
+    limiter = SlidingWindowRateLimiter(max_keys=2)
+    limiter.check("auth:1.1.1.1", limit=1, window_seconds=60)
+    limiter.check("chat:2.2.2.2", limit=1, window_seconds=10)
+    # Adding a third distinct key under saturation evicts the oldest key rather than growing past 2.
+    limiter.check("chat:3.3.3.3", limit=1, window_seconds=10)
+    assert len(limiter._hits) == 2
+    assert "auth:1.1.1.1" not in limiter._hits
+    # Active key with its own window remains rate-limited.
+    with pytest.raises(AppError) as exc_info:
+        limiter.check("chat:2.2.2.2", limit=1, window_seconds=10)
+    assert exc_info.value.status_code == 429
+
+
 def test_log_formatter_redacts_passwords_and_jwt_secret() -> None:
     formatter = JsonLogFormatter()
     record = logging.LogRecord(
