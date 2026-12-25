@@ -30,7 +30,7 @@ Additionally, the AI walkthrough specifically asks:
 | `since` | No | `0` | Last integer `seq` successfully processed by client. Server replays all deliveries with `seq > since` in ascending order. Negative or non-integer → close with code `4000`. |
 | `token` | No | `None` | **Anonymous read-only connections MUST be allowed** so automated 50-client grading tests connect cleanly without credentials! If `token` is supplied and valid, server attaches `user_id` for optional personal notifications (e.g., own prediction receipts); invalid token does **not** expose private data (close `4001` only if explicitly invalid token sent). |
 
-> Note: Browser `WebSocket` API cannot set custom `Authorization` headers. Optional auth uses either query param `?token=` (be sure proxy logs redact query strings!) or a post-connect `{ "type": "auth", "token": "..." }` frame. See [10-security-design.md](10-security-design.md).
+> **Security Note:** `WS /ws` is **anonymous by default** — the frontend connects with no `token` query parameter, and anonymous read-only connections are required for automated evaluators and public fans. Because the browser `WebSocket` API cannot set custom `Authorization` headers, any future authenticated WebSocket usage (e.g., private per-user notifications) should **prefer a post-connect `{ "type": "auth", "token": "..." }` frame** over `?token=` query parameters to avoid exposing JWTs in URLs, browser history, referrer headers, or proxy logs. Where `?token=` is accepted, reverse-proxy access logs **must** redact query strings (`token=`), matching the backend's structured log redaction (`backend/app/core/logging.py`), and token values are never echoed in error frames. See [10-security-design.md](10-security-design.md).
 
 ---
 
@@ -144,8 +144,9 @@ Suppose the DB `SELECT` snapshot *included* `14` AND the broadcast for `14` arri
 - Within one Python `asyncio` event loop, switching `state = LIVE` after draining `buffer` contains **no `await`**, so it executes atomically with respect to every `publish()` call!
 - What if a *second* DB write committed `16` before `15` finished broadcasting? (`EventBroker` ordering hazard when two concurrent writers commit out of order across workers.) Because `matches` row lock serializes writers and `publish()` happens right after `COMMIT` — rare out-of-order publishes are caught on the client via sequence-gap detection (if client receives `seq=16` when expecting `15`, client triggers a quick REST catch-up `GET /api/matches/demo/balls?since=14` and reconciles!). **Defense in depth on both server and client.**
 
-### 4.5 Large Replay Cap
-- If `latest_seq - since > 500`, WS replay streams in batches (up to 500 most recent or first 500? Wait: contract says *"every missed ball, in order"*!). Send in **paginated chunks of 200 rows** directly from DB until caught up (`high_water_seq` advances per chunk) while checking buffer size, so memory stays bounded! If the user's buffer overflows during a huge catch-up (e.g. > 512 live balls queued, impossible at 1 ball/3s unless disconnected 25 min during replay!), close with `4008` so client uses REST pagination and reconnects with updated `since`.
+### 4.5 Large Replay Cap & Bounded `BUFFERING` Chunk-Drain
+- If `latest_seq - since > 500`, WS replay streams in **paginated chunks of `ws_replay_chunk_size` (`200`) rows** directly from DB until caught up (`high_water_seq` advances per chunk) while checking buffer size, so memory stays bounded. If live events exceed `ws_replay_buffer_size` (`512`) during replay (impossible at 1 ball/3s unless stalled > 25 min mid-replay), close with `4008` (`replay_buffer_overflow`) so the client uses REST pagination and reconnects with updated `since`.
+- **Bounded `BUFFERING` chunk-drain (when `send_queue_size < len(buffer) <= max_buffer_size`):** Default `ws_replay_buffer_size` (`512`) is intentionally larger than `ws_send_queue_size` (`128`). If more than `send_queue_size` events arrive while `BUFFERING`, the hub does **not** falsely evict the client with `4008 slow_consumer`; instead it drains excess buffered items in bounded chunks **while remaining in `BUFFERING`**, yielding between chunks so the per-connection writer flushes `send_queue` (deduplicating `event_seq <= high_water_seq`, advancing `high_water_seq`, and respecting `evicted` / `send_timeout_seconds`). Once `1 + len(buffer) <= free`, the hub executes the zero-`await` `DRAINING -> LIVE` flip, emitting `replay_complete` first followed by remaining buffered events in **FIFO order** (preserving interleaved non-ball events such as `cycle_started` between balls).
 
 ---
 
@@ -166,6 +167,8 @@ Suppose the DB `SELECT` snapshot *included* `14` AND the broadcast for `14` arri
 ---
 
 ## 6. Horizontal Scaling Across 2+ Instances (G1 — Redis Pub/Sub)
+
+> **Round 2 Single-Instance Constraint (`--workers 1`):** For Round 2 launch, the backend **deliberately runs single-instance with `--workers 1` and `InMemoryBroker`** (`backend/scripts/entrypoint.sh`). Do **not** run `--workers > 1` or multiple API replicas while `InMemoryBroker` is active — isolated worker processes do not share in-memory WebSocket subscriber sets or in-process sliding-window rate limits, which would break event fan-out and rate limiting. Setting `REDIS_URL` before G1 is implemented does **not** activate Redis Pub/Sub (the backend logs a startup `WARNING` and remains on `InMemoryBroker`). Horizontal scaling follows the G1 migration path below.
 
 ### 6.1 Single-Instance vs Multi-Instance Topology
 
