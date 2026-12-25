@@ -2,11 +2,11 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Draft |
-| **Last reviewed** | 2026-12-22 |
+| **Status** | Implemented — Single-Instance (`InMemoryBroker` + `WebSocketHub`, `feat/live-simulator-websocket`); Redis G1 Planned |
+| **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 1 (M3 Realtime — 20 Evaluation Points!) + Tier 4 (G1 Scaling Architecture) |
 | **Related documents** | [02-system-architecture.md](02-system-architecture.md), [04-database-design.md](04-database-design.md), [05-api-specification.md](05-api-specification.md), [09-deployment-and-infrastructure.md](09-deployment-and-infrastructure.md) |
-| **Open decisions** | Max single-WS replay burst cap (default `500` balls), slow-consumer queue depth (default `128` frames), heartbeat interval (default `20s`) |
+| **Implemented defaults** | `ws_replay_chunk_size=200`, `ws_send_queue_size=128`, `ws_replay_buffer_size=512`, `ws_heartbeat_interval_seconds=25`, `ws_max_connections_per_ip=100` |
 
 ---
 
@@ -192,4 +192,12 @@ flowchart TB
 | **Chat rate limit (5 / 10s)** | In-process per-user `deque` | Move to **Redis sorted-set Lua script** (`ZREMRANGEBYSCORE` + `ZCARD` + `ZADD` + `EXPIRE`) so a user cannot send 5 msgs to Instance 1 + 5 msgs to Instance 2! |
 | **Failure mode if Redis drops** | N/A | Degrade cleanly: log alert, continue local broadcast + REST polling fallback; auto-reconnect Redis subscriber with backoff |
 
-> **Honest Capacity Note:** We do **not** claim 100,000 concurrent WebSocket users on a single free VM. On an OCI Always Free A1 VM (2 OCPU / 12 GB RAM) or 1 GB Micro VM, a single FastAPI/Uvicorn worker realistically targets **50–500+ concurrent WS clients** (to be verified empirically in Doc `11`; *no benchmark claimed yet!*). Scaling to 100,000 fans is analyzed honestly in [14-ai-walkthrough-preparation.md](14-ai-walkthrough-preparation.md).
+> **Honest Capacity Note:** We do **not** claim 100,000 concurrent WebSocket users on a single free VM. On an OCI Always Free A1 VM (2 OCPU / 12 GB RAM) or 1 GB Micro VM, a single FastAPI/Uvicorn worker realistically targets **50–500+ concurrent WS clients**. Scaling to 100,000 fans is analyzed honestly in [14-ai-walkthrough-preparation.md](14-ai-walkthrough-preparation.md).
+>
+> **Local Verified Benchmark (2026-12-25 — Loopback Docker Compose, `backend/scripts/ws_load_test.py`):**
+> - **50 / 50 clients connected** anonymously against `ws://127.0.0.1:8000/ws?matchId=demo&since=<start_seq>`.
+> - **12 deliveries stepped** (10 clients intentionally dropped mid-run and reconnected with `lastSeenSeq`).
+> - **50 / 50 exact match**, **0 duplicates**, **0 gaps / ordering issues**, **0 errors** (`560` live latency samples).
+> - **End-to-end DB `bowled_at` → client `recv()` latency:** `p50 = 21.62 ms`, `p95 = 27.69 ms`, `p99 = 29.14 ms`, `max = 29.71 ms`.
+> - **Container RSS memory:** `krikbuzz-api` `64.53 MiB → 71.14 MiB`; `krikbuzz-db` `32.91 MiB → 54.93 MiB`.
+> - *Caveat:* Measured on loopback without public internet WAN/TLS RTT or reverse proxy overhead; must be re-run against the deployed `wss://` URL once hosted.

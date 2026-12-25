@@ -48,32 +48,27 @@ flowchart LR
 - **Relevant Tests:** `T-AUTH-01` through `T-AUTH-04` *(Passed)*; `T-AUTH-05` *(Passed on `/api/admin/status`; `/simulate` pending Phase 4)*.
 - **Risks:** Argon2 memory spike on 1 GB Micro VM → semaphore + tunable `ARGON2_MEMORY_COST_KIB`.
 
-### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts) *(Implemented — `feat/scoring-engine`, PR open)*
+### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts) *(Merged — PR #3 `ae707c9`)*
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 23 Dec Morning
 - **Objectives:** `matches`, `innings`, and `deliveries` SQLAlchemy models + migration (`20261225_0003`), pure Python `app/matches/scoring.py` (legal vs illegal balls, `overs_display`, CRR/RRR, batting/bowling/extras/over-wise/FoW aggregates, strike rotation incl. MCC 2022 Law 18.11), transactional `record_delivery()` using `SELECT ... FOR UPDATE` on `matches`, `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/scoreboard`, `GET /api/matches/:id/balls?since=<seq>`.
 - **Dependencies:** Phase 2.
-- **Status (2026-12-25):** Implemented on `feat/scoring-engine` (PR open for review, not yet merged). Verified with `56/56` Pytest tests against live PostgreSQL 16 (including 16-writer concurrency, rollback, constraints, innings rollover), `alembic upgrade/downgrade/upgrade` + `alembic check`, and Docker Compose smoke tests. Demo loop `cycle_number` rollover and `POST /simulate` remain in Phase 4 (M3).
+- **Status (2026-12-25):** Independently reviewed, fixed (MCC law `no_ball` + bye/leg-bye charges only 1 penalty run to bowler; `history_truncated` checks `since=0`), verified (`57/57` Pytest), and merged into `main` via PR #3 (`ae707c9`).
 - **Acceptance Criteria:** Wides/no-balls never increment `legal_balls`; byes/leg-byes/penalties increment `legal_balls` & team runs only; `cumulative_*` matches SQL `SUM/COUNT`; concurrent inserts produce strictly gap-free `seq`.
-- **Relevant Tests:** `T-SCORE-01`..`T-SCORE-04`, `T-SCORE-06` *(Passed)*; `T-SCORE-05` *(innings rollover Passed; demo cycle rollover Planned for M3)*.
-- **Risks:** Rare no-ball + bye combo currently attributes `extra_runs` to bowler under single `extra_runs` column; documented for review.
+- **Relevant Tests:** `T-SCORE-01`..`T-SCORE-04`, `T-SCORE-06` *(Passed)*.
 
-### Phase 4 — Demo Match Simulator & Admin Control
+### Phase 4 — Demo Match Simulator & Admin Control *(Implemented — `feat/live-simulator-websocket`, PR open)*
 - **Priority:** P0 | **Est.:** 2 hrs | **Target:** 23 Dec Midday
-- **Objectives:** Realistic T10 cricket delivery generator (weighted probabilities, wickets, extras, strike rotation, bowler changes, 2 innings + infinite loop), resilient background `asyncio` task with `pg_try_advisory_lock` leader safety, `POST /api/matches/:id/simulate` (admin-only; optional body defaulting to `"step"`).
+- **Objectives:** Canonical `scripts/seed_demo.py` (idempotent, `--reset-cycle` safe reset), T10 delivery generator (`app/simulator/generator.py`), `SimulatorLeaderLock` (`pg_try_advisory_lock` on dedicated `AUTOCOMMIT` connection), resilient `SimulatorManager` loop with cycle rollover keeping `seq` monotonic, `POST /api/matches/:id/simulate` (`require_admin`, `step`/`start`/`pause`/`resume`/`speed`/`reset`).
 - **Dependencies:** Phase 3.
-- **Expected Outputs:** `demo` match automatically bowls ≥ 1 ball every 3s continuously and loops forever.
-- **Acceptance Criteria:** Transient DB error logs & retries without killing simulator; non-admin gets `403`; admin can step, pause, resume, adjust speed, or reset cycle.
-- **Relevant Tests:** `T-AUTH-05`, `T-SCORE-04`, `T-SCORE-05`.
-- **Risks:** Forgetting advisory lock if testing G1 2 instances → build lock in Phase 4 itself!
+- **Status (2026-12-25):** Implemented on `feat/live-simulator-websocket` (no new migration required; reuses `20261225_0003` columns). Live `docker compose up` seeds `demo` and ticks continuously every 3s under advisory lock.
+- **Relevant Tests:** `T-AUTH-05`, `T-SCORE-04`, `T-SCORE-05` *(Passed)*.
 
-### Phase 5 — WebSocket Hub, Replay & Early Live Deploy (20 pts — #1 Priority!)
+### Phase 5 — WebSocket Hub, Replay & Early Live Deploy (20 pts — #1 Priority!) *(Hub Implemented Locally; Cloud Deploy Pending)*
 - **Priority:** P0 (Highest Scoring) | **Est.:** 4–5 hrs | **Target:** 23 Dec Afternoon/Evening
-- **Objectives:** `EventBroker` protocol (`InMemoryBroker` default), `WebSocketHub` implementing **subscribe-buffer-replay-drain**, per-connection bounded queue (`4008` slow-client eviction), heartbeats (`20s`), anonymous read allowed on `/ws?matchId=<id>&since=<seq>`, `POST`-commit broadcast from scoring/simulator. **Milestone: Deploy skeleton API + DB + Caddy + Cloudflare Pages right now!**
+- **Objectives:** `EventBroker` protocol (`InMemoryBroker` default), `WebSocketHub` implementing **`BUFFERING → DRAINING → LIVE`**, bounded per-client queue (`4008` slow-client eviction), heartbeats (`25s`), anonymous read allowed on `/ws?matchId=<id>&since=<seq>`, post-commit broadcast, and React live Match Centre UI (`/matches/demo`).
 - **Dependencies:** Phases 3 & 4.
-- **Expected Outputs:** Working public `https://` + `wss://` live link streaming `demo` balls with zero-gap replay.
-- **Acceptance Criteria:** Disconnect at `seq=10`, emit `11..14`, reconnect `since=10` while `15` fires mid-replay → exact `11..15`, zero gaps/dups; 50 local async clients < 1s.
-- **Relevant Tests:** `T-WS-01` through `T-WS-06`.
-- **Risks:** Caddy/OCI firewall blocking WSS or port 80/443 (check both OCI Security List and Ubuntu `iptables`!).
+- **Status (2026-12-25):** Implemented on `feat/live-simulator-websocket` and verified with deterministic race test, slow-client eviction test, live 50-WS loopback benchmark (`p50=21.62 ms`, `p95=27.69 ms`, `max=29.71 ms`, `0` gaps/dups), and browser E2E. **Public cloud deployment (`https://` + `wss://`) remains pending.**
+- **Relevant Tests:** `T-WS-01`..`T-WS-03`, `T-WS-05`, `T-WS-06` *(Passed)*; `T-WS-04` *(Passed locally on loopback; public `wss://` pending)*.
 
 ### Phase 6 — Predictions & Live Leaderboard (15 pts)
 - **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Morning
