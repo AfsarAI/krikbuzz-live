@@ -3,10 +3,19 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 4 (Execution Plan) aligned to Tier 2 Deadline (conservative cutoff **26 Dec 2026, 11:59 PM IST**) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md), [13-project-directory-structure.md](13-project-directory-structure.md) |
-| **Open decisions** | Confirm deadline in portal (26 vs 27 Dec); approve architecture docs before Phase 1 starts |
+| **Open decisions** | Confirm deadline in portal (26 vs 27 Dec); approve OCI hosting plan & live LLM API keys |
+
+### Quick Milestone Status Snapshot (2026-12-25)
+
+| Status Bucket | Scope / Milestone | Reference |
+|---|---|---|
+| **Completed (Merged on `main`)** | Foundation (local Docker/FastAPI/React shell), **M1** Auth & RBAC (`users`), **M2** Scoring Engine (`matches`/`innings`/`deliveries`), **M3** Simulator & WebSocket Hub (local) | PR #1 (`8cc2704`), PR #2 (`1a21354`), PR #3 (`ae707c9`), PR #4 (`c191216`) |
+| **In-Progress (Local Branch, PR Pending)** | **M4** Predictions, `over_settlements` (`20261225_0004`), atomic settlement, `prediction_scored` WS, `Predict` & `Board` UI *(`133/133` gate, Docker `api` at `20261225_0004`, & desktop/mobile live Browser E2E passed)* | Branch `feat/predictions-leaderboard` |
+| **Deferred (Post-Core / Scale)** | **B1** PWA offline scoreboard, **B2** Web Push wicket alerts, **G1** Redis Pub/Sub multi-instance scaling (`--profile scale`), **G2** AI innings recap, **B3** Voice Ask | Cut-line §3 below |
+| **Not Started** | **M5** Fan Chat & `422` moderation, **M6** AI commentary & grounded *Ask the Match*, GitHub Actions CI, automated Playwright CI, public `https://` / `wss://` deployment & 50-client public load test, backups/uptime alerting | Phases 1/5/7/8/10/11/12 |
 
 ---
 
@@ -31,24 +40,24 @@ flowchart LR
 
 ## 2. Phase-by-Phase Execution Plan (12 Phases)
 
-### Phase 1 — Repository & Infrastructure Foundation *(Local Stack Complete; Cloud Provisioning Pending)*
+### Phase 1 — Repository & Infrastructure Foundation *(Local Stack Complete; Cloud Provisioning Not Started)*
 - **Priority:** P0 (Blocker) | **Est.:** 2–3 hrs | **Target:** 22 Dec Night
 - **Objectives:** Initialize fresh Git repo (`main`), skeleton monorepo, `.gitignore`, `.env.example`, local Docker Compose (PostgreSQL 16 + FastAPI), `GET /api/health` returning `{ "status": "ok" }`, minimal Vite React shell, **provision OCI VM + DuckDNS** early (async wait if A1 capacity retries needed!).
 - **Dependencies:** Owner approval of `docs/*` + OCI/LLM key setup.
 - **Expected Outputs:** Running local stack, `GET /api/health` = `200`, initial clean commit, cloud account provisioning kicked off.
-- **Status (2026-12-23):** Local stack merged via PR #1 (`8cc2704`). Cloud VM/Caddy provisioning remains *Pending*.
+- **Status (2026-12-23):** Local stack merged via PR #1 (`8cc2704`). Cloud VM/Caddy provisioning remains *Not Started*.
 - **Relevant Tests:** `T-API-01` *(Passed)*.
 - **Risks:** OCI A1 "out of host capacity" → mitigate immediately by starting early and testing AMD Micro fallback.
 
-### Phase 2 — Database Schema & Authentication (10 pts) *(Merged — PR #2 `1a21354`; Remaining 6 Tables Pending M3–M6)*
+### Phase 2 — Database Schema & Authentication (10 pts) *(Completed — Merged PR #2 `1a21354`)*
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 22 Dec Night / 23 Dec Morning
 - **Objectives:** SQLAlchemy 2.0 async `users` model + Alembic migration (`20261223_0002`), `scripts/bootstrap_admin.py` (no auto-seeded default admin), `pwdlib[argon2]` hashing with semaphore, `PyJWT` (`HS256` pinned), `/api/auth/signup`, `/api/auth/login`, `/api/auth/me`, `get_current_user` & `require_admin`, `GET /api/admin/status`, and React `/login`, `/signup`, `/profile`, `/admin` UI.
 - **Dependencies:** Phase 1.
 - **Status (2026-12-25):** Reviewed, hardened (rate limiter per-key window tracking + `max_keys` cap, `23505`-scoped `IntegrityError`, `optional_user` revocation check, `sanitizeNextPath` guard), verified (`30/30` Pytest), and merged into `main` via PR #2 (`1a21354`).
-- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-04` *(Passed)*; `T-AUTH-05` *(Passed on `/api/admin/status`; `/simulate` pending Phase 4)*.
+- **Relevant Tests:** `T-AUTH-01` through `T-AUTH-05` *(Passed)*.
 - **Risks:** Argon2 memory spike on 1 GB Micro VM → semaphore + tunable `ARGON2_MEMORY_COST_KIB`.
 
-### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts) *(Merged — PR #3 `ae707c9`)*
+### Phase 3 — Cricket Delivery Model & Deterministic Scoring Engine (12 pts) *(Completed — Merged PR #3 `ae707c9`)*
 - **Priority:** P0 | **Est.:** 3 hrs | **Target:** 23 Dec Morning
 - **Objectives:** `matches`, `innings`, and `deliveries` SQLAlchemy models + migration (`20261225_0003`), pure Python `app/matches/scoring.py` (legal vs illegal balls, `overs_display`, CRR/RRR, batting/bowling/extras/over-wise/FoW aggregates, strike rotation incl. MCC 2022 Law 18.11), transactional `record_delivery()` using `SELECT ... FOR UPDATE` on `matches`, `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/scoreboard`, `GET /api/matches/:id/balls?since=<seq>`.
 - **Dependencies:** Phase 2.
@@ -56,28 +65,28 @@ flowchart LR
 - **Acceptance Criteria:** Wides/no-balls never increment `legal_balls`; byes/leg-byes/penalties increment `legal_balls` & team runs only; `cumulative_*` matches SQL `SUM/COUNT`; concurrent inserts produce strictly gap-free `seq`.
 - **Relevant Tests:** `T-SCORE-01`..`T-SCORE-04`, `T-SCORE-06` *(Passed)*.
 
-### Phase 4 — Demo Match Simulator & Admin Control *(Implemented — `feat/live-simulator-websocket`, PR open)*
+### Phase 4 — Demo Match Simulator & Admin Control *(Completed — Merged PR #4 `c191216`)*
 - **Priority:** P0 | **Est.:** 2 hrs | **Target:** 23 Dec Midday
 - **Objectives:** Canonical `scripts/seed_demo.py` (idempotent, `--reset-cycle` safe reset), T10 delivery generator (`app/simulator/generator.py`), `SimulatorLeaderLock` (`pg_try_advisory_lock` on dedicated `AUTOCOMMIT` connection), resilient `SimulatorManager` loop with cycle rollover keeping `seq` monotonic, `POST /api/matches/:id/simulate` (`require_admin`, `step`/`start`/`pause`/`resume`/`speed`/`reset`).
 - **Dependencies:** Phase 3.
-- **Status (2026-12-25):** Implemented on `feat/live-simulator-websocket` (no new migration required; reuses `20261225_0003` columns). Live `docker compose up` seeds `demo` and ticks continuously every 3s under advisory lock.
+- **Status (2026-12-25):** Hardened (`7f50aea`: serialized reset/step locks, pre-validated outcomes, `FORWARDED_ALLOW_IPS`, audit log), verified (`76/76` Pytest, 0 warnings), and merged into `main` via PR #4 (`c191216`). No new migration required; reuses `20261225_0003` columns.
 - **Relevant Tests:** `T-AUTH-05`, `T-SCORE-04`, `T-SCORE-05` *(Passed)*.
 
-### Phase 5 — WebSocket Hub, Replay & Early Live Deploy (20 pts — #1 Priority!) *(Hub Implemented Locally; Cloud Deploy Pending)*
+### Phase 5 — WebSocket Hub, Replay & Early Live Deploy (20 pts — #1 Priority!) *(Hub Completed — Merged PR #4 `c191216`; Cloud Deploy Not Started)*
 - **Priority:** P0 (Highest Scoring) | **Est.:** 4–5 hrs | **Target:** 23 Dec Afternoon/Evening
 - **Objectives:** `EventBroker` protocol (`InMemoryBroker` default), `WebSocketHub` implementing **`BUFFERING → DRAINING → LIVE`**, bounded per-client queue (`4008` slow-client eviction), heartbeats (`25s`), anonymous read allowed on `/ws?matchId=<id>&since=<seq>`, post-commit broadcast, and React live Match Centre UI (`/matches/demo`).
 - **Dependencies:** Phases 3 & 4.
-- **Status (2026-12-25):** Implemented on `feat/live-simulator-websocket` and verified with deterministic race test, slow-client eviction test, live 50-WS loopback benchmark (`p50=21.62 ms`, `p95=27.69 ms`, `max=29.71 ms`, `0` gaps/dups), and browser E2E. **Public cloud deployment (`https://` + `wss://`) remains pending.**
-- **Relevant Tests:** `T-WS-01`..`T-WS-03`, `T-WS-05`, `T-WS-06` *(Passed)*; `T-WS-04` *(Passed locally on loopback; public `wss://` pending)*.
+- **Status (2026-12-25):** Hardened (`a8e4eda`: FIFO chunk-drain replay buffers, IP-cap race fix, `uvicorn`+`websockets` 0-warning test migration; `5012c99`: contiguous replay cursor, abort stale fetches, gated live invalidations; `8ab3763`: doc clarifications), verified (`76/76` Pytest, 50-WS loopback benchmark `p50=21.62 ms`, `p95=27.69 ms`, `max=29.71 ms`, `0` gaps/dups, desktop/mobile browser E2E), and merged via PR #4 (`c191216`). **Public cloud deployment (`https://` + `wss://`) and public load test remain Not Started.**
+- **Relevant Tests:** `T-WS-01`..`T-WS-03`, `T-WS-05`, `T-WS-06` *(Passed)*; `T-WS-04` *(Passed locally on loopback; public `wss://` Not Started)*.
 
-### Phase 6 — Predictions & Live Leaderboard (15 pts)
+### Phase 6 — Predictions & Live Leaderboard (15 pts) *(Implemented & Tested Locally — `feat/predictions-leaderboard`, PR Pending)*
 - **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Morning
-- **Objectives:** `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions/me`, `GET /api/matches/:id/leaderboard`, lock check under `matches` row lock, `UNIQUE(match_id, cycle_number, innings_number, over_number, user_id)` conflict mapping to `409`, automatic settlement inside over-end/innings-end TX (`10`/`3`/`0`), WS `prediction_scored` event.
+- **Objectives:** `predictions` + `over_settlements` tables (`20261225_0004`), `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions/me`, `GET /api/matches/:id/leaderboard`, lock check under `FOR SHARE` match/innings locks, `UNIQUE(match_id, cycle_number, innings_number, over_number, user_id)` conflict mapping to `409 DUPLICATE_PREDICTION`, atomic settlement inside `record_delivery()` TX (`10`/`3`/`0`) with `ON CONFLICT DO NOTHING`, WS `prediction_scored` (11 fields, zero PII), and `PredictionsPanel` / `LeaderboardPanel` UI.
 - **Dependencies:** Phases 3 & 5.
-- **Expected Outputs:** Race-proof predictions & deterministic leaderboard.
-- **Acceptance Criteria:** 5 concurrent identical requests → 1 × `201`, 4 × `409`; predicting after 1st wide of an over → `409`; boundary scores (`5`, `6`, `10`, `11`) exact.
-- **Relevant Tests:** `T-PRED-01` through `T-PRED-05`.
-- **Risks:** Over-number ambiguity (`0`-based vs `1`-based) — expose `open_prediction_over` clearly in API + UI.
+- **Status (2026-12-25):** Implemented on `feat/predictions-leaderboard` (PR pending). Code review passed (`0 Critical, 0 High`; both frontend Medium findings fixed in `PredictionsPanel.tsx` & `LeaderboardPanel.tsx`). Final backend & Docker gate PASSED (`133/133` Pytest in `17.17s`, `0` warnings, Ruff `74` files clean, Alembic round-trip passed, `api` container rebuilt & healthy at `20261225_0004` with live monotonic `seq` continuity); `m4_benchmark.py` recorded in [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md).
+- **Acceptance Criteria:** 5 concurrent identical requests → 1 × `201`, 4 × `409`; predicting after 1st wide/no-ball of an over → `409 PREDICTION_LOCKED`; boundary scores (`5`, `6`, `10`, `11`) exact.
+- **Relevant Tests:** `T-PRED-01` through `T-PRED-05` & live M4 Browser E2E *(Passed — desktop `1280×800` no-reload settlement & mobile `390×844` zero overflow; automated Playwright CI pending)*.
+- **Risks:** Cold-pool 50-POST burst latency (`p95=1286.24 ms`, R-13) and Low review follow-ups (R-14).
 
 ### Phase 7 — Fan Chat, Rate Limiting & Moderation (10 pts)
 - **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Midday

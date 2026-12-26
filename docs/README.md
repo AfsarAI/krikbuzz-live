@@ -6,9 +6,9 @@
 | **Last reviewed** | 2026-12-25 |
 | **Competition** | India AI Open by AccioJob — Round 2 (Full Stack Developer · Build · Solo) |
 | **Project** | Krikbuzz Live (`demo` always-live cricket match centre with AI) |
-| **Phase** | Foundation (`8cc2704`), M1 Auth (`1a21354`), & M2 Scoring (`ae707c9`) merged on `main`; M3 Simulator, WS Hub & Live UI implemented on `feat/live-simulator-websocket` (PR open); M4–M6 & cloud deploy planned |
+| **Phase** | Foundation (`8cc2704`), M1 Auth (`1a21354`), M2 Scoring (`ae707c9`), & M3 Simulator/WS Hub (`c191216`) merged on `main`; M4 Predictions & Leaderboard implemented & tested locally on `feat/predictions-leaderboard` (PR pending); M5–M6 & cloud deploy planned |
 | **Primary sources** | [PROBLEM_STATEMENT.md](../initial-doc/PROBLEM_STATEMENT.md), [ROUND_2_RULES_AND_BUILD_GUIDE.md](../initial-doc/ROUND_2_RULES_AND_BUILD_GUIDE.md) |
-| **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Demo cycle leaderboard semantics, Over numbering (1-indexed vs 0-indexed), Primary LLM quota ceiling |
+| **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Primary LLM quota ceiling *(M4 implemented defaults: cumulative leaderboard w/ `?cycle=`, 1-indexed `over`)* |
 
 ---
 
@@ -16,7 +16,7 @@
 
 **Krikbuzz Live** is a real-time, mobile-first cricket match centre engineered for the **India AI Open Round 2 (Full Stack Developer · Build)** challenge. Its core engineering challenge is **reliable, low-latency real-time delivery** combined with **deterministic cricket scoring**, **grounded AI features**, and **₹0 total infrastructure cost** that remains live until **31 January 2027**.
 
-This documentation set serves as the single reviewable blueprint before writing a single line of application code.
+This documentation set serves as the single reviewable blueprint alongside living status syncs as vertical slices land.
 
 > **Review & Edit Workflow:** Every document in `docs/` is set to `Status: Draft`. Manually edit any decision directly in Markdown before asking to start implementation; subsequent sessions must re-read `docs/` and honor your edits rather than overwriting them. Do not mark a document `Approved` until you explicitly approve it.
 
@@ -41,19 +41,19 @@ When resolving conflicts, follow this strict order:
 | 01 | [01-requirements-analysis.md](01-requirements-analysis.md) | Mandatory/G/Bonus requirements, point mapping, FR/NFR, ambiguities & conflicts | Draft | `initial-doc/*`, official site |
 | 02 | [02-system-architecture.md](02-system-architecture.md) | Modular monolith topology, component boundaries, data flows, Mermaid diagrams | Draft | `01` |
 | 03 | [03-technology-stack-and-decisions.md](03-technology-stack-and-decisions.md) | Verified stack comparisons, alternatives, exact rationale, official doc links | Draft | `01`, `02` |
-| 04 | [04-database-design.md](04-database-design.md) | PostgreSQL ER diagram, 10-table schema, constraints, indexes, looping cycle model, Alembic strategy | Draft | `01`, `02`, `03` |
-| 05 | [05-api-specification.md](05-api-specification.md) | Full REST contract (required + extension endpoints), schemas, status codes, errors | Draft | `01`, `04` |
-| 06 | [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md) | Race-free replay-to-live handoff, `since=<seq>` protocol, heartbeats, Redis Pub/Sub (G1) | Draft | `02`, `04`, `05` |
+| 04 | [04-database-design.md](04-database-design.md) | PostgreSQL ER diagram, **11-table schema** (6 implemented via `20261225_0004` incl. `over_settlements`), constraints, indexes, looping cycle model | Draft | `01`, `02`, `03` |
+| 05 | [05-api-specification.md](05-api-specification.md) | Full REST contract (M1–M4 implemented + planned M5–M6/B2 extensions), schemas, status codes, errors | Draft | `01`, `04` |
+| 06 | [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md) | Race-free replay-to-live handoff, FIFO chunk-drain, `prediction_scored`, heartbeats, Redis Pub/Sub (G1) | Draft | `02`, `04`, `05` |
 | 07 | [07-ai-system-design.md](07-ai-system-design.md) | Provider adapter, commentary caching for free-tier limits, grounded Ask the Match, moderation, G2 summary | Draft | `01`, `03`, `04` |
-| 08 | [08-frontend-and-pwa-design.md](08-frontend-and-pwa-design.md) | React/Vite/TS/Tailwind architecture, routing, state, offline PWA, Web Push (VAPID) | Draft | `02`, `03`, `05`, `06` |
+| 08 | [08-frontend-and-pwa-design.md](08-frontend-and-pwa-design.md) | React/Vite/TS/Tailwind architecture, routes, state, offline PWA, Web Push (VAPID) | Draft | `02`, `03`, `05`, `06` |
 | 09 | [09-deployment-and-infrastructure.md](09-deployment-and-infrastructure.md) | ₹0 hosting comparison (3+ options), OCI + Cloudflare Pages blueprint, Docker/Caddy/HTTPS, backups | Draft | `02`, `03`, `04`, `06` |
 | 10 | [10-security-design.md](10-security-design.md) | Argon2id (`pwdlib`), `PyJWT`, RBAC, CORS, rate limits, WS auth, secret management, push security | Draft | `04`, `05`, `06`, `08`, `09` |
-| 11 | [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md) | Evaluation-mapped test matrix, Pytest/HTTPX/Playwright/Locust plan (50 WS clients), no fabricated results | Draft | `01`, `04`–`10` |
-| 12 | [12-development-roadmap.md](12-development-roadmap.md) | 12-phase build plan prioritized by scoring weight and critical path to 26 Dec IST | Draft | `01`–`11` |
+| 11 | [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md) | Evaluation-mapped test matrix (real M1–M4 results, `m4_benchmark.py` JSON, 0 fabricated results), 50-WS plan | Draft | `01`, `04`–`10` |
+| 12 | [12-development-roadmap.md](12-development-roadmap.md) | 12-phase build plan (M1–M3 merged, M4 local PR pending, M5–M6/deploy pending) | Draft | `01`–`11` |
 | 13 | [13-project-directory-structure.md](13-project-directory-structure.md) | Maintainable monorepo layout, module ownership, key files and rationale | Draft | `02`, `03`, `08`, `09`, `12` |
 | 14 | [14-ai-walkthrough-preparation.md](14-ai-walkthrough-preparation.md) | 20-minute AI walkthrough prep: expected questions, architecture proofs, failure & 100k scaling analysis | Draft | `02`, `04`, `06`, `07`, `09` |
 | 15 | [15-architecture-decision-records.md](15-architecture-decision-records.md) | ADR register (ADR-001 through ADR-012) + unresolved decisions awaiting approval | Draft | All |
-| 16 | [16-validation-report.md](16-validation-report.md) | Final cross-document consistency checklist, risks, assumptions, approvals needed | Draft | All |
+| 16 | [16-validation-report.md](16-validation-report.md) | Cross-document consistency checklist, **R-01..R-14 Risk Register**, verified M3 fixes, approvals needed | Draft | All |
 
 ---
 
