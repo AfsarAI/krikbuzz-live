@@ -123,7 +123,7 @@ flowchart TB
 
 ---
 
-## 5. Docker & Compose Design Specification *(Design Only — No Files Created Yet)*
+## 5. Docker & Compose Specification *(Templates Created — Cloud Provisioning Pending)*
 
 | Service | Image Basis | Exposed Ports | Persistent Volume | Memory Limit (Suggested) | Restart Policy |
 |---|---|---|---|---|---|
@@ -211,7 +211,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod exec api python s
 ### 8.3 Daily Backup Cron & Public Verification
 ```bash
 # Add via `crontab -e` (03:00 UTC daily, 7-day local retention):
-0 3 * * * cd /opt/krikbuzz-live && COMPOSE_FILE=docker-compose.prod.yml ./backend/scripts/backup_db.sh ./backups 7 >> ./backups/cron.log 2>&1
+0 3 * * * cd /opt/krikbuzz-live && COMPOSE_FILE=docker-compose.prod.yml ENV_FILE=.env.prod ./backend/scripts/backup_db.sh ./backups 7 >> ./backups/cron.log 2>&1
 
 # Verify public endpoints from outside the VM:
 curl -sf "https://${API_DOMAIN}/api/health"

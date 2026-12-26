@@ -485,8 +485,6 @@ def build_fact_allowlist(facts: MatchFacts) -> set[str]:
     for rb in facts.recent_balls:
         for k in ("seq", "over", "delivery_in_over", "batter_runs", "extra_runs", "total_runs"):
             _add_number_to_allowlist(allowlist, rb.get(k))
-    for seq_val in facts.all_seq_numbers:
-        _add_number_to_allowlist(allowlist, seq_val)
     return allowlist
 
 
@@ -780,7 +778,10 @@ def verify_summary_highlights(
             return None
         ev: list[int] = []
         for s in raw_ev:
-            if isinstance(s, int) and not isinstance(s, bool) and s in valid_seqs:
-                ev.append(s)
+            if not isinstance(s, int) or isinstance(s, bool) or s not in valid_seqs:
+                return None
+            ev.append(s)
+        if valid_seqs and not ev:
+            return None
         verified.append(SummaryHighlight(text=text, evidence_seq=ev))
     return verified

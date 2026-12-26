@@ -580,6 +580,16 @@ async def generate_and_persist_innings_summary(
     model_used: str | None = "deterministic_template"
 
     if orchestrator.has_providers:
+        top_batters = sorted(
+            facts.batters,
+            key=lambda b: (-int(b["runs"]), int(b["balls_faced"]), str(b["batter"])),
+        )[:3]
+        top_bowlers = sorted(
+            facts.bowlers,
+            key=lambda bw: (-int(bw["wickets"]), int(bw["runs_conceded"]), str(bw["bowler"])),
+        )[:3]
+        wicket_seqs = [int(fw["seq"]) for fw in facts.fall_of_wickets[-3:]]
+        seq_sample = sorted(set(facts.all_seq_numbers[-12:] + wicket_seqs))
         summary_payload = {
             "batting_team": facts.batting_team,
             "bowling_team": facts.bowling_team,
@@ -587,10 +597,10 @@ async def generate_and_persist_innings_summary(
             "wickets": facts.wickets,
             "overs": facts.overs,
             "run_rate": facts.run_rate,
-            "batters": facts.batters[:3],
-            "bowlers": facts.bowlers[:3],
+            "batters": top_batters,
+            "bowlers": top_bowlers,
             "overs_summary": facts.overs_summary,
-            "all_seq_sample": facts.all_seq_numbers[-12:],
+            "all_seq_sample": seq_sample,
         }
         llm_res = await orchestrator.generate_text(
             system_prompt=_SUMMARY_SYSTEM_PROMPT,

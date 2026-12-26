@@ -419,3 +419,175 @@ async def test_ai_worker_queue_dedupe_overflow_and_commentary_cache() -> None:
                 )
             await session.commit()
         await app.state.db.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_g2_summary_payload_includes_top_performers_and_wicket_seqs() -> None:
+    app = _make_app()
+    match_id = f"ai-top-{uuid.uuid4().hex[:8]}"
+    captured_payloads: list[dict] = []
+    try:
+        async with app.state.db.session_factory() as session:
+            await create_match(
+                session,
+                match_id=match_id,
+                title="Top Performer Sort Test",
+                team_a="IND XI",
+                team_b="AUS XI",
+                overs_per_innings=4,
+            )
+            # Put top batter (Batter 4) and top bowler (Bowler 4) at index 3 of batting/bowling
+            # order (>12 balls later) so unsorted [:3] slicing would omit both.
+            deliveries = [
+                # Over 1 (Bowler 1): Opener A faces dot, Opener B faces dot, Batter 3 not yet in
+                DeliveryInput(
+                    batter="Opener A",
+                    non_striker="Opener B",
+                    bowler="Bowler 1",
+                    batter_runs=0,
+                    is_wicket=True,
+                    wicket_type="bowled",
+                    dismissed_batter="Opener A",
+                ),
+                DeliveryInput(
+                    batter="Batter 3",
+                    non_striker="Opener B",
+                    bowler="Bowler 1",
+                    batter_runs=1,
+                ),
+                DeliveryInput(
+                    batter="Opener B",
+                    non_striker="Batter 3",
+                    bowler="Bowler 1",
+                    batter_runs=0,
+                    is_wicket=True,
+                    wicket_type="bowled",
+                    dismissed_batter="Opener B",
+                ),
+                DeliveryInput(
+                    batter="Batter 4",
+                    non_striker="Batter 3",
+                    bowler="Bowler 1",
+                    batter_runs=6,
+                ),
+                DeliveryInput(
+                    batter="Batter 4",
+                    non_striker="Batter 3",
+                    bowler="Bowler 1",
+                    batter_runs=6,
+                ),
+                DeliveryInput(
+                    batter="Batter 4",
+                    non_striker="Batter 3",
+                    bowler="Bowler 1",
+                    batter_runs=0,
+                ),
+                # Over 2 (Bowler 2): dots
+                *[
+                    DeliveryInput(
+                        batter="Batter 3",
+                        non_striker="Batter 4",
+                        bowler="Bowler 2",
+                        batter_runs=0,
+                    )
+                    for _ in range(6)
+                ],
+                # Over 3 (Bowler 3): dots
+                *[
+                    DeliveryInput(
+                        batter="Batter 4",
+                        non_striker="Batter 3",
+                        bowler="Bowler 3",
+                        batter_runs=0,
+                    )
+                    for _ in range(6)
+                ],
+                # Over 4 (Bowler 4): 3 wickets -> top bowler with 3 wickets
+                DeliveryInput(
+                    batter="Batter 3",
+                    non_striker="Batter 4",
+                    bowler="Bowler 4",
+                    is_wicket=True,
+                    wicket_type="bowled",
+                    dismissed_batter="Batter 3",
+                ),
+                DeliveryInput(
+                    batter="Batter 5",
+                    non_striker="Batter 4",
+                    bowler="Bowler 4",
+                    is_wicket=True,
+                    wicket_type="bowled",
+                    dismissed_batter="Batter 5",
+                ),
+                DeliveryInput(
+                    batter="Batter 6",
+                    non_striker="Batter 4",
+                    bowler="Bowler 4",
+                    is_wicket=True,
+                    wicket_type="bowled",
+                    dismissed_batter="Batter 6",
+                ),
+            ]
+            for d in deliveries:
+                rec = await record_delivery(session, match_id, d)
+            innings_id = rec.delivery.innings_id
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            user_content = json.loads(body["messages"][1]["content"])
+            captured_payloads.append(user_content)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "highlights": [
+                                            {
+                                                "text": "Batter 4 scored 12 runs off 9 balls.",
+                                                "evidence_seq": [21],
+                                            },
+                                            {
+                                                "text": "Bowler 4 took 3 wickets.",
+                                                "evidence_seq": [19, 20, 21],
+                                            },
+                                            {
+                                                "text": "IND XI reached 13/5 in 3.3 overs.",
+                                                "evidence_seq": [21],
+                                            },
+                                        ]
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+
+        orch = LLMOrchestrator(
+            groq_api_key="test-key-never-real",
+            provider_order=("groq",),
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            event = await generate_and_persist_innings_summary(
+                app.state.db,
+                orch,
+                match_id=match_id,
+                innings_id=innings_id,
+            )
+            assert event is not None
+            assert event["source"] == "llm"
+            assert len(captured_payloads) == 1
+            sent = captured_payloads[0]
+            assert sent["batters"][0]["batter"] == "Batter 4"
+            assert sent["bowlers"][0]["bowler"] == "Bowler 4"
+            assert sent["bowlers"][0]["wickets"] == 3
+            assert all(s in sent["all_seq_sample"] for s in (19, 20, 21))
+        finally:
+            await orch.aclose()
+    finally:
+        await _cleanup_match(app, match_id)
