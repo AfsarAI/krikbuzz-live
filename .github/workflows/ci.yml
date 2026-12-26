@@ -54,7 +54,7 @@ jobs:
       - name: Verify Alembic migration round-trip
         run: |
           uv run alembic upgrade head
-          uv run alembic downgrade 20261225_0004
+          uv run alembic downgrade 20261226_0005
           uv run alembic upgrade head
           uv run alembic check
       - name: Run full Pytest suite

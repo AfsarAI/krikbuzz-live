@@ -83,10 +83,10 @@ All server → client frames are UTF-8 JSON with a mandatory `"type"` field.
 | `type` | Payload Summary | Notes |
 |---|---|---|
 | `replay_complete` | `{ "type": "replay_complete", "replayed_through_seq": 14, "history_truncated": false }` | Signals client switched from replay → live |
-| `commentary` | `{ "type": "commentary", "seq": 11, "commentary": "...", "commentary_status": "ready", "commentary_source": "llm" }` | Non-blocking patch after LLM/cache/fallback completes |
+| `commentary` | `{ "type": "commentary", "match_id": "...", "cycle": 1, "innings": 1, "seq": 11, "commentary": "...", "commentary_status": "ready\|fallback", "commentary_source": "llm\|cached_llm\|template_fallback" }` | *(Implemented — M6)* Non-blocking patch after LLM/cache/fallback completes; `event_seq = None` in broker so it never collides with ball replay dedupe |
 | `chat` | `{ "type": "chat", "match_id": "...", "message": { "id", "match_id", "user_id", "name", "text", "moderation_status", "created_at" } }` | *(Implemented — M5)* Approved/`rule_passed` messages only; published post-commit, zero email PII |
 | `prediction_scored` | 11-field cache-invalidation envelope (see §3.3 below; zero PII / no `user_id`) | Published post-commit after `ball` when an over settles |
-| `innings_summary` | `{ "type": "innings_summary", "cycle": 1, "innings": 1, "highlights": [...], "source": "llm" }` | G2 3-highlight recap *(planned)* |
+| `innings_summary` | `{ "type": "innings_summary", "id": "...", "innings_id": "...", "match_id": "...", "cycle": 1, "innings": 1, "highlights": [...], "source": "llm\|template_fallback", "model_used": "..." }` | *(Implemented — M6 / G2)* 3-highlight grounded recap emitted once per completed innings |
 | `cycle_started` | `{ "type": "cycle_started", "cycle": 2, "innings": 1, "seq": 125 }` | Signals `demo` looped cleanly while `seq` keeps rising |
 | `ping` / `pong` | `{ "type": "ping", "ts": ... }` | Application heartbeat (supplements RFC 6455 control frames) |
 | `error` | `{ "type": "error", "code": "...", "message": "..." }` | Fatal or notice message |

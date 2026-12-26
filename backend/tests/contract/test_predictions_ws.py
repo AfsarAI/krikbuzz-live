@@ -174,13 +174,19 @@ async def test_prediction_scored_ws_order_envelope_replay_and_disconnect(
                 await _wait_for_replay_complete(ws_drop)
 
                 # Step first 5 legal balls (1 run each = 5 runs so far).
+                async def _recv_non_commentary(sock):
+                    while True:
+                        msg = await _recv_json(sock)
+                        if msg.get("type") != "commentary":
+                            return msg
+
                 for _ in range(5):
                     await app.state.simulator.step_once(
                         match_id,
                         outcome=SimulatedOutcomeInput(batter_runs=1),
                     )
-                seen_ok = [await _recv_json(ws_ok) for _ in range(5)]
-                seen_drop = [await _recv_json(ws_drop) for _ in range(5)]
+                seen_ok = [await _recv_non_commentary(ws_ok) for _ in range(5)]
+                seen_drop = [await _recv_non_commentary(ws_drop) for _ in range(5)]
                 assert [m["seq"] for m in seen_ok] == [1, 2, 3, 4, 5]
                 assert [m["seq"] for m in seen_drop] == [1, 2, 3, 4, 5]
 
@@ -208,8 +214,8 @@ async def test_prediction_scored_ws_order_envelope_replay_and_disconnect(
                 await step_task
 
                 # Surviving subscriber receives ball (seq 6) THEN prediction_scored.
-                ball_6 = await _recv_json(ws_ok)
-                scored = await _recv_json(ws_ok)
+                ball_6 = await _recv_non_commentary(ws_ok)
+                scored = await _recv_non_commentary(ws_ok)
                 assert ball_6["type"] == "ball"
                 assert ball_6["seq"] == 6
                 assert set(scored.keys()) == _EXPECTED_PREDICTION_SCORED_KEYS
@@ -278,12 +284,18 @@ async def test_failed_record_delivery_publishes_no_prediction_scored(
         ):
             await _wait_for_replay_complete(ws)
 
+            async def _recv_non_commentary(sock):
+                while True:
+                    msg = await _recv_json(sock)
+                    if msg.get("type") != "commentary":
+                        return msg
+
             for _ in range(5):
                 await app.state.simulator.step_once(
                     match_id,
                     outcome=SimulatedOutcomeInput(batter_runs=1),
                 )
-            balls = [await _recv_json(ws) for _ in range(5)]
+            balls = [await _recv_non_commentary(ws) for _ in range(5)]
             assert [b["seq"] for b in balls] == [1, 2, 3, 4, 5]
 
             real_settle = matches_service.settle_over_in_tx
@@ -303,7 +315,7 @@ async def test_failed_record_delivery_publishes_no_prediction_scored(
 
             # Sending ping must return pong next — proving no ball 6 or prediction_scored sent.
             await ws.send(json.dumps({"type": "ping"}))
-            next_frame = await _recv_json(ws)
+            next_frame = await _recv_non_commentary(ws)
             assert next_frame["type"] == "pong"
 
         async with app.state.db.session_factory() as session:

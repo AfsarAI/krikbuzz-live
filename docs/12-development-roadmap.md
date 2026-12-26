@@ -8,14 +8,14 @@
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md), [13-project-directory-structure.md](13-project-directory-structure.md) |
 | **Open decisions** | Confirm deadline in portal (26 vs 27 Dec); approve OCI hosting plan & live LLM API keys |
 
-### Quick Milestone Status Snapshot (2026-12-25)
+### Quick Milestone Status Snapshot (2026-12-26)
 
 | Status Bucket | Scope / Milestone | Reference |
 |---|---|---|
-| **Completed (Merged on `main`)** | Foundation (local Docker/FastAPI/React shell), **M1** Auth & RBAC (`users`), **M2** Scoring Engine (`matches`/`innings`/`deliveries`), **M3** Simulator & WebSocket Hub (local), **M4** Predictions & Leaderboard (`20261225_0004`, R-14 hardening `3e6009f`) | PR #1 (`8cc2704`), PR #2 (`1a21354`), PR #3 (`ae707c9`), PR #4 (`c191216`), PR #5 (`490ee9c`) |
-| **In-Progress (Local Branch, PR Pending)** | **M5** Fan Chat & 2-layer moderation (`20261226_0005`, `5/10s` `429`, `422` block, live `Chat` tab), plus `deploy/Caddyfile`, `docker-compose.prod.yml`, `backup_db.sh`/`restore_db.sh` (verified restore drill), and `.github/workflows/ci.yml` (`166/166` Pytest, `0` warnings) | Branch `feat/fan-chat-moderation` |
-| **Deferred (Post-Core / Scale)** | **B1** PWA offline scoreboard, **B2** Web Push wicket alerts, **G1** Redis Pub/Sub multi-instance scaling (`--profile scale`), **G2** AI innings recap, **B3** Voice Ask | Cut-line §3 below |
-| **Not Started / Blocked** | **M6** AI commentary & grounded *Ask the Match*, automated Playwright CI, live LLM moderation API key verification, external uptime alerting, and **public `https://` / `wss://` deployment & 50-client public load test** *(blocked on cloud VM/DNS credentials)* | Phases 1/5/8/10/11/12 |
+| **Completed (Merged on `main`)** | Foundation, **M1** Auth & RBAC (`users`), **M2** Scoring Engine (`matches`/`innings`/`deliveries`), **M3** Simulator & WebSocket Hub (local), **M4** Predictions & Leaderboard (`20261225_0004`, R-14 `3e6009f`), **M5** Fan Chat & 2-layer moderation (`20261226_0005`, homoglyph/outage hardening `d402d1d`), prod Caddy/Compose templates, backup/restore scripts, and GitHub Actions CI (`51963054168`) | PR #1 (`8cc2704`), PR #2 (`1a21354`), PR #3 (`ae707c9`), PR #4 (`c191216`), PR #5 (`490ee9c`), PR #6 (`6d9836d`) |
+| **In-Progress (Local Branch, PR Pending)** | **M6** Async AI Commentary (`ai_commentary_cache`), 4-stage grounded *Ask the Match* (`POST /ask`), **G2** 3-highlight `innings_summaries`, `ai_usage_logs` (`20261226_0006`, `10 of 11` tables live), `AskPanel`, commentary badges (`201/201` Pytest `0` warnings) | Branch `feat/ai-commentary-ask-match` |
+| **Deferred (Post-Core / Scale)** | **B1** PWA offline scoreboard, **B2** Web Push wicket alerts (`push_subscriptions`), **G1** Redis Pub/Sub multi-instance scaling (`--profile scale`), **B3** Voice Ask | Cut-line §3 below |
+| **Blocked / Pending Owner Credentials** | Live external LLM key verification (`GROQ_API_KEY`/`GEMINI_API_KEY` for M5 Layer 2 & M6 live LLM calls), automated Playwright CI, external uptime alerting, daily backup cron, and **public `https://` / `wss://` deployment & 50-client public load test** | Phases 1/5/11/12 |
 
 ---
 

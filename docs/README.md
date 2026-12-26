@@ -6,7 +6,7 @@
 | **Last reviewed** | 2026-12-26 |
 | **Competition** | India AI Open by AccioJob — Round 2 (Full Stack Developer · Build · Solo) |
 | **Project** | Krikbuzz Live (`demo` always-live cricket match centre with AI) |
-| **Phase** | Foundation (`8cc2704`), M1 (`1a21354`), M2 (`ae707c9`), M3 (`c191216`), & M4 (`490ee9c`) merged on `main`; M5 Fan Chat & Moderation (`20261226_0005`), prod Compose/Caddy configs, backup/restore scripts, and GitHub Actions CI on `feat/fan-chat-moderation` (PR pending); M6 & live public deploy pending |
+| **Phase** | Foundation (`8cc2704`), M1 (`1a21354`), M2 (`ae707c9`), M3 (`c191216`), M4 (`490ee9c`), & M5 (`6d9836d`, CI run `51963054168`) merged on `main`; **M6 AI Commentary, Grounded Ask & G2 Innings Summary (`20261226_0006`, `10 of 11` tables live)** on `feat/ai-commentary-ask-match` (PR pending); live public deploy & live LLM API keys blocked on owner credentials |
 | **Primary sources** | [PROBLEM_STATEMENT.md](../initial-doc/PROBLEM_STATEMENT.md), [ROUND_2_RULES_AND_BUILD_GUIDE.md](../initial-doc/ROUND_2_RULES_AND_BUILD_GUIDE.md) |
 | **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Primary LLM quota ceiling *(M4 implemented defaults: cumulative leaderboard w/ `?cycle=`, 1-indexed `over`)* |
 

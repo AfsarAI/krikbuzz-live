@@ -82,11 +82,11 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
     id: 'ai',
     name: 'Grounded AI Commentary & Ask the Match',
     tier: 'M6 · 18 pts',
-    status: 'planned',
+    status: 'live',
     description:
-      'Non-blocking async commentary queue with provider fallbacks and caching, plus 4-stage SQL-grounded Q&A that refuses unsupported queries.',
-    endpoints: 'POST /api/matches/:id/ask',
-    route: '/ask',
+      'Non-blocking async commentary queue with provider fallbacks and caching, 4-stage SQL-grounded Ask the Match Q&A with numeric verification, and G2 3-highlight innings summaries.',
+    endpoints: 'POST /api/matches/:id/ask · GET /api/matches/:id/summaries',
+    route: '/matches/demo',
   },
   {
     id: 'admin',
@@ -148,7 +148,7 @@ export const FEATURE_PREVIEWS = {
   chat: {
     id: 'chat',
     title: 'Moderated Fan Chat',
-    tier: 'M5 · Live Locally (feat/fan-chat-moderation)',
+    tier: 'M5 · Merged on main (6d9836d)',
     description:
       'Real-time match chat enforcing server-side rate limiting and two-layer moderation before any message is stored or broadcast.',
     contract: [
@@ -181,7 +181,7 @@ export const FEATURE_PREVIEWS = {
   ask: {
     id: 'ask',
     title: 'Ask the Match (SQL-Grounded AI)',
-    tier: 'M6(b) · Planned Next Slice',
+    tier: 'M6 · Live Locally (feat/ai-commentary-ask-match)',
     description:
       'Every answer retrieves verified aggregates from PostgreSQL first, constrains LLM phrasing to those facts, verifies numeric tokens, and explicitly refuses unsupported questions.',
     contract: [
@@ -189,9 +189,17 @@ export const FEATURE_PREVIEWS = {
         method: 'POST' as const,
         path: '/api/matches/:id/ask',
         auth: 'Public / Bearer (rate-limited)',
-        expected: '200 OK { answer, ... }',
-        status: 'planned' as const,
+        expected: '200 OK { answer, grounded, refused, source, sources, intent }',
+        status: 'live' as const,
         notes: 'Body: { question }. Never fabricates numbers or queries external trivia.',
+      },
+      {
+        method: 'GET' as const,
+        path: '/api/matches/:id/summaries',
+        auth: 'Public read',
+        expected: '200 OK { summaries }',
+        status: 'live' as const,
+        notes: 'G2 idempotent 3-highlight grounded recaps for completed innings.',
       },
     ],
   },
