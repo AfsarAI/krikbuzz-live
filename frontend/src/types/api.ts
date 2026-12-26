@@ -275,8 +275,87 @@ export interface SimulateResponse {
   ball: BallEvent | null
 }
 
+export type PredictionBucket = '0-5' | '6-10' | '11+'
+
+export type PredictionStatus = 'pending' | 'scored' | 'void'
+
+export interface Prediction {
+  id: string
+  match_id: string
+  cycle: number
+  innings: number
+  over: number
+  bucket: PredictionBucket
+  status: PredictionStatus
+  actual_runs: number | null
+  points_awarded: number | null
+  created_at: string
+  scored_at: string | null
+}
+
+export interface PredictionCreatePayload {
+  innings: number
+  over: number
+  bucket: PredictionBucket
+  cycle?: number
+}
+
+export interface PredictionResponse {
+  prediction: Prediction
+}
+
+export interface PredictionSummary {
+  total_points: number
+  exact_hits: number
+  adjacent_hits: number
+  predictions_scored: number
+  predictions_pending: number
+  predictions_void: number
+}
+
+export interface MyPredictionsResponse {
+  match_id: string
+  summary: PredictionSummary
+  predictions: Prediction[]
+}
+
+export interface LeaderboardEntry {
+  rank: number
+  user_id: string
+  name: string
+  points: number
+  exact_hits: number
+  adjacent_hits: number
+  predictions_scored: number
+}
+
+export interface LeaderboardResponse {
+  match_id: string
+  scope: 'cumulative' | 'cycle'
+  cycle: number | null
+  total_ranked: number
+  limit: number
+  offset: number
+  leaderboard: LeaderboardEntry[]
+}
+
+export interface PredictionScoredEvent {
+  type: 'prediction_scored'
+  match_id: string
+  cycle: number
+  innings: number
+  over: number
+  actual_runs: number
+  winning_bucket: PredictionBucket
+  settlement_reason: 'over_completed' | 'innings_completed' | string
+  predictions_scored: number
+  settled_at_seq: number
+  settled_at: string
+}
+
 export type WsServerEvent =
   | (BallEvent & { type: 'ball' })
+  | PredictionScoredEvent
   | { type: 'replay_complete'; replayed_through_seq: number; history_truncated: boolean }
   | { type: 'cycle_started'; match_id: string; cycle: number; innings: number; seq: number }
   | { type: 'ping'; ts: string }
