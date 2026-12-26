@@ -23,6 +23,7 @@ from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.security import PasswordService
 from app.health.router import router as health_router
 from app.matches.router import router as matches_router
+from app.predictions.router import router as predictions_router
 from app.realtime.broker import InMemoryBroker
 from app.realtime.hub import WebSocketHub
 from app.realtime.router import router as realtime_router
@@ -203,9 +204,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(matches_router)
     application.include_router(simulator_router)
     application.include_router(realtime_router)
+    application.include_router(predictions_router)
 
     # Planned future vertical slices:
-    # application.include_router(predictions_router)   # /api/matches/:id/predictions, /leaderboard
     # application.include_router(chat_router)          # /api/matches/:id/chat
     # application.include_router(ai_router)            # /api/matches/:id/ask
     # application.include_router(notifications_router) # /api/push/*

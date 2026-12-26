@@ -62,11 +62,11 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
     id: 'predictions',
     name: 'Over-Run Predictions & Leaderboard',
     tier: 'M4 · 15 pts',
-    status: 'planned',
+    status: 'live',
     description:
-      'Race-safe unique predictions (0-5, 6-10, 11+) locked before ball 1 of an over, settled atomically (10 / 3 / 0 pts), with deterministic SQL ranking.',
-    endpoints: 'POST /:id/predictions · GET /:id/leaderboard',
-    route: '/predictions',
+      'Race-safe unique predictions (0-5, 6-10, 11+) locked before ball 1 (incl. wide/no-ball) via FOR SHARE locks, settled atomically with over_settlements (10 / 3 / 0 pts), with deterministic SQL ranking and live prediction_scored invalidation.',
+    endpoints: 'POST /:id/predictions · GET /:id/predictions/me · GET /:id/leaderboard',
+    route: '/matches/demo',
   },
   {
     id: 'chat',
@@ -91,11 +91,11 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
   {
     id: 'admin',
     name: 'Admin RBAC Gate & Simulator Console',
-    tier: 'M1 Live / M2 Ops',
+    tier: 'M1 / M3 Live',
     status: 'live',
     description:
-      'GET /api/admin/status verifies fresh DB admin role server-side (401/403/200). Simulator control endpoints (POST /simulate) remain planned for M2.',
-    endpoints: 'GET /api/admin/status (POST /simulate planned)',
+      'GET /api/admin/status verifies fresh DB admin role server-side (401/403/200). Admin simulator controls (POST /api/matches/:id/simulate: step, start, pause, interval, reset_cycle) are live.',
+    endpoints: 'GET /api/admin/status · POST /api/matches/:id/simulate',
     route: '/admin',
   },
 ]
@@ -104,42 +104,44 @@ export const FEATURE_PREVIEWS = {
   predictions: {
     id: 'predictions',
     title: 'Over-Run Predictions',
-    tier: 'M4 · Planned Next Slice',
+    tier: 'M4 · Live Locally (feat/predictions-leaderboard)',
     description:
-      'Before each over begins, authenticated fans predict total runs scored in that over (0-5, 6-10, or 11+). Predictions lock when the first delivery—legal or illegal—is persisted.',
+      'Before each over begins, authenticated fans predict total runs scored in that over (0-5, 6-10, or 11+). Predictions lock when the first delivery—legal or illegal—is persisted, and settle atomically when the over completes.',
     contract: [
       {
         method: 'POST' as const,
         path: '/api/matches/:id/predictions',
         auth: 'Bearer (fan / admin)',
-        expected: '201 Created · 409 locked/duplicate · 422 invalid bucket',
-        status: 'planned' as const,
-        notes: 'Body: { innings, over, bucket } where bucket is "0-5", "6-10", or "11+".',
+        expected: '201 Created · 409 locked/duplicate/cycle · 422 invalid · 429 rate limit',
+        status: 'live' as const,
+        notes:
+          'Body: { innings, over, bucket, cycle? } (20/60s per user_id). API allows any unstarted future over in the current live innings; UI offers open_prediction_over.',
       },
       {
         method: 'GET' as const,
         path: '/api/matches/:id/predictions/me',
         auth: 'Bearer (fan / admin)',
         expected: '200 OK',
-        status: 'planned' as const,
-        notes: 'Additive extension for viewing personal pending and settled predictions.',
+        status: 'live' as const,
+        notes: 'Additive extension returning personal summary plus pending, scored, and void predictions.',
       },
     ],
   },
   leaderboard: {
     id: 'leaderboard',
     title: 'Live Fan Leaderboard',
-    tier: 'M4 · Planned Next Slice',
+    tier: 'M4 · Live Locally (feat/predictions-leaderboard)',
     description:
-      'Rankings are computed deterministically from persisted scored predictions: 10 points exact bucket, 3 points adjacent bucket, 0 otherwise.',
+      'Rankings are computed deterministically from persisted scored predictions: 10 points exact bucket, 3 points adjacent bucket, 0 otherwise. Zero PII is exposed publicly.',
     contract: [
       {
         method: 'GET' as const,
         path: '/api/matches/:id/leaderboard',
         auth: 'Public',
         expected: '200 OK',
-        status: 'planned' as const,
-        notes: 'Tie-break order: total points, exact hits, adjacent hits, earliest exact timestamp.',
+        status: 'live' as const,
+        notes:
+          'Optional ?cycle=&limit<=100&offset<=1000. Tie-break: points, exact hits, adjacent hits, earliest exact timestamp, user_id.',
       },
     ],
   },

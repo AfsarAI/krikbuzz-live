@@ -31,7 +31,11 @@ from app.matches.service import (
     start_second_innings,
 )
 from app.realtime.broker import EventBroker
-from app.realtime.events import build_ball_event, build_cycle_started_event
+from app.realtime.events import (
+    build_ball_event,
+    build_cycle_started_event,
+    build_prediction_scored_event,
+)
 from app.simulator.generator import (
     InningsPlayState,
     generate_next_delivery,
@@ -461,6 +465,23 @@ class SimulatorManager:
                     replayed=False,
                 )
                 self._broker.publish(match_id, ws_event)
+                if recorded.prediction_settlement is not None:
+                    settled = recorded.prediction_settlement
+                    self._broker.publish(
+                        match_id,
+                        build_prediction_scored_event(
+                            match_id=settled.match_id,
+                            cycle=settled.cycle,
+                            innings=settled.innings,
+                            over=settled.over,
+                            actual_runs=settled.actual_runs,
+                            winning_bucket=settled.winning_bucket,
+                            settlement_reason=settled.settlement_reason,
+                            predictions_scored=settled.predictions_scored,
+                            settled_at_seq=settled.settled_at_seq,
+                            settled_at=settled.settled_at,
+                        ),
+                    )
 
                 return SimulateResponse(
                     match_id=updated_match.id,

@@ -2,7 +2,7 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Implemented — Single-Instance (`InMemoryBroker` + `WebSocketHub`, `feat/live-simulator-websocket`); Redis G1 Planned |
+| **Status** | Implemented — Single-Instance (`InMemoryBroker` + `WebSocketHub`, PR #4 merged `c191216`; M4 `prediction_scored` on `feat/predictions-leaderboard`); Redis G1 Planned |
 | **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 1 (M3 Realtime — 20 Evaluation Points!) + Tier 4 (G1 Scaling Architecture) |
 | **Related documents** | [02-system-architecture.md](02-system-architecture.md), [04-database-design.md](04-database-design.md), [05-api-specification.md](05-api-specification.md), [09-deployment-and-infrastructure.md](09-deployment-and-infrastructure.md) |
@@ -85,11 +85,37 @@ All server → client frames are UTF-8 JSON with a mandatory `"type"` field.
 | `replay_complete` | `{ "type": "replay_complete", "replayed_through_seq": 14, "history_truncated": false }` | Signals client switched from replay → live |
 | `commentary` | `{ "type": "commentary", "seq": 11, "commentary": "...", "commentary_status": "ready", "commentary_source": "llm" }` | Non-blocking patch after LLM/cache/fallback completes |
 | `chat` | `{ "type": "chat", "message": { "id", "user_id", "name", "text", "created_at" } }` | Approved messages only |
-| `prediction_scored` | `{ "type": "prediction_scored", "cycle": 1, "innings": 1, "over": 2, "actual_runs": 8, "winning_bucket": "6-10" }` | Signals frontend to refresh leaderboard + user predictions |
-| `innings_summary` | `{ "type": "innings_summary", "cycle": 1, "innings": 1, "highlights": [...], "source": "llm" }` | G2 3-highlight recap |
+| `prediction_scored` | 11-field cache-invalidation envelope (see §3.3 below; zero PII / no `user_id`) | Published post-commit after `ball` when an over settles |
+| `innings_summary` | `{ "type": "innings_summary", "cycle": 1, "innings": 1, "highlights": [...], "source": "llm" }` | G2 3-highlight recap *(planned)* |
 | `cycle_started` | `{ "type": "cycle_started", "cycle": 2, "innings": 1, "seq": 125 }` | Signals `demo` looped cleanly while `seq` keeps rising |
 | `ping` / `pong` | `{ "type": "ping", "ts": ... }` | Application heartbeat (supplements RFC 6455 control frames) |
 | `error` | `{ "type": "error", "code": "...", "message": "..." }` | Fatal or notice message |
+
+### 3.3 `prediction_scored` Contract, Post-Commit Order & Reconnect Safety *(Implemented — M4)*
+Exact 11-field payload produced by `build_prediction_scored_event()` (`backend/app/realtime/events.py`) — constant frame size, zero `user_id` or `email` PII, and no per-user prediction lists:
+```json
+{
+  "type": "prediction_scored",
+  "match_id": "demo",
+  "cycle": 1,
+  "innings": 1,
+  "over": 2,
+  "actual_runs": 8,
+  "winning_bucket": "6-10",
+  "settlement_reason": "over_completed",
+  "predictions_scored": 4,
+  "settled_at_seq": 12,
+  "settled_at": "2026-12-25T13:15:00Z"
+}
+```
+- **Post-commit publish order (`SimulatorManager.step_once()`):** strictly after PostgreSQL commits the delivery + `over_settlements` + `predictions` updates:
+  1. `cycle_started` (if a demo loop rolled over — published immediately after the reset transaction commits so a follow-up delivery failure cannot drop it)
+  2. `ball`
+  3. `prediction_scored` (only when `recorded.prediction_settlement is not None`, i.e., `over_completed` or `innings_completed` settled the over for the first time)
+  - Any `STALE_MATCH_CONTEXT` retry or settlement failure rolls back the transaction and publishes zero events.
+  - Any future caller invoking `record_delivery()` directly outside `SimulatorManager.step_once()` must publish `build_prediction_scored_event()` after commit.
+- **Broker & FIFO drain behavior:** `InMemoryBroker.publish()` reads `payload.get("seq")`, so non-`ball` frames (`cycle_started`, `prediction_scored`) receive `event_seq = None`. During `BUFFERING`, `WebSocketHub` appends all incoming events into one FIFO `conn.buffer` (`(event_seq, raw_json)`), emits `replay_complete` once before chunk-draining, and then flushes buffered events in exact FIFO order (deduplicating only `ball` frames where `event_seq <= last_sent_seq` or `<= high_water_seq`), preserving interleaved `prediction_scored` frames strictly after `replay_complete`.
+- **Client cache-invalidation reconnect pattern (zero duplicate points):** `prediction_scored` is strictly a cache-invalidation signal — the frontend **never** performs `points += 10` client-side. On `prediction_scored`, `useMatchStream` increments `predictionVersion`; on `replay_complete` after reconnect, it increments `syncVersion`. `MatchCentrePage.tsx` (gated to live state, not per-ball) invalidates `['leaderboard', id]` and (when authenticated) `['predictions', 'me', id]` on `predictionVersion`, `cycleVersion`, or `syncVersion > 1`. Reconnecting replays only persisted `ball` rows and refetches authoritative leaderboard/history totals from PostgreSQL, making duplicate points impossible on reconnect or duplicate event delivery.
 
 ---
 

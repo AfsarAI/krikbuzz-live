@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import status
 from sqlalchemy import func, select
@@ -40,14 +41,21 @@ from app.matches.scoring import (
     compute_innings_statistics,
     format_overs,
 )
+from app.predictions.service import (
+    SettledOverSummary,
+    settle_over_in_tx,
+    void_cycle_predictions_in_tx,
+    void_future_innings_predictions_in_tx,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class RecordedDeliveryResult:
-    """Committed delivery row plus pure scoring transition metadata."""
+    """Committed delivery row plus pure scoring and settlement transition metadata."""
 
     delivery: Delivery
     computed: ComputedDelivery
+    prediction_settlement: SettledOverSummary | None = None
 
 
 def _build_ball_response(delivery: Delivery) -> BallResponse:
@@ -298,6 +306,13 @@ async def reset_match_cycle(
             row.status = "completed"
             row.ended_at = now
 
+        await void_cycle_predictions_in_tx(
+            session,
+            match_id=match.id,
+            cycle_number=match.current_cycle,
+            voided_at=now,
+        )
+
         next_cycle = match.current_cycle + 1
         # Alternate opening batting team across cycles for variety.
         if next_cycle % 2 == 1:
@@ -411,10 +426,12 @@ async def record_delivery(
     3. Read active `innings` and current over's `MAX(delivery_in_over)`.
     4. Run pure deterministic scoring (`apply_delivery`).
     5. Insert `deliveries` row, flush constraints, update `innings` and `matches.current_seq`.
-    6. Commit atomically — rollback completely on any error so totals never drift.
+    6. Settle completed/final overs and void future pending predictions on innings end.
+    7. Commit atomically — rollback completely on any error so totals never drift.
 
-    Any future WebSocket fan-out or async commentary task must run strictly AFTER this
-    function commits and returns.
+    Any WebSocket fan-out (including `build_prediction_scored_event()` when
+    `prediction_settlement is not None` for callers outside `SimulatorManager`)
+    or async commentary task must run strictly AFTER this function commits and returns.
     """
     timestamp = bowled_at or datetime.now(UTC)
     try:
@@ -533,13 +550,41 @@ async def record_delivery(
         match.current_seq = computed.seq
         match.last_ball_at = timestamp
 
+        prediction_settlement: SettledOverSummary | None = None
+        if computed.over_completed or computed.innings_completed:
+            settlement_reason: Literal["over_completed", "innings_completed"] = (
+                "over_completed" if computed.over_completed else "innings_completed"
+            )
+            prediction_settlement = await settle_over_in_tx(
+                session,
+                match=match,
+                innings=innings,
+                over_number=computed.over_number,
+                trigger_seq=computed.seq,
+                reason=settlement_reason,
+                settled_at=timestamp,
+            )
+        if computed.innings_completed:
+            await void_future_innings_predictions_in_tx(
+                session,
+                match_id=match.id,
+                cycle_number=innings.cycle_number,
+                innings_number=innings.innings_number,
+                after_over_number=computed.over_number,
+                voided_at=timestamp,
+            )
+
         await session.commit()
     except Exception:
         await session.rollback()
         raise
 
     await session.refresh(delivery)
-    return RecordedDeliveryResult(delivery=delivery, computed=computed)
+    return RecordedDeliveryResult(
+        delivery=delivery,
+        computed=computed,
+        prediction_settlement=prediction_settlement,
+    )
 
 
 async def list_matches(session: AsyncSession) -> MatchesListResponse:

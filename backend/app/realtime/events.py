@@ -101,6 +101,35 @@ def build_cycle_started_event(
     }
 
 
+def build_prediction_scored_event(
+    *,
+    match_id: str,
+    cycle: int,
+    innings: int,
+    over: int,
+    actual_runs: int,
+    winning_bucket: str,
+    settlement_reason: str,
+    predictions_scored: int,
+    settled_at_seq: int,
+    settled_at: datetime,
+) -> dict[str, Any]:
+    """Build the WebSocket `prediction_scored` cache-invalidation frame (no PII)."""
+    return {
+        "type": "prediction_scored",
+        "match_id": match_id,
+        "cycle": cycle,
+        "innings": innings,
+        "over": over,
+        "actual_runs": actual_runs,
+        "winning_bucket": winning_bucket,
+        "settlement_reason": settlement_reason,
+        "predictions_scored": predictions_scored,
+        "settled_at_seq": settled_at_seq,
+        "settled_at": _iso_utc(settled_at),
+    }
+
+
 def build_ping_event() -> dict[str, Any]:
     return {
         "type": "ping",

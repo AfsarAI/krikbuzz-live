@@ -6,7 +6,7 @@
 | **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 1 (Required Compatibility Contract) + Tier 4 (Extensions) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [04-database-design.md](04-database-design.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [10-security-design.md](10-security-design.md) |
-| **Open decisions** | Confirm `over` indexing (default 1-based), confirm `GET /api/matches` wrapper (`{ "matches": [...] }`) vs bare array, confirm `simulate` default action when body is empty |
+| **Open decisions** | Confirm `GET /api/matches` wrapper (`{ "matches": [...] }`) vs bare array; M4 implemented defaults: 1-indexed `over`, optional `cycle` guard, cumulative leaderboard (`?cycle=` opt-in) |
 
 ---
 
@@ -37,17 +37,17 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 | Method | Path | Auth | Success | Official Contract Requirement |
 |---|---|---|---|---|
-| `GET` | `/api/health` | Public | `200` | Returns `{ "status": "ok" }` |
-| `POST` | `/api/auth/signup` | Public | `201` | `{ email, password, name }` → `{ token, user }` |
-| `POST` | `/api/auth/login` | Public | `200` | `{ email, password }` → `{ token, user }` |
-| `GET` | `/api/matches` | Public | `200` | Lists matches incl. always-live `demo` |
-| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` | `{ "balls": [...] }` every ball with `seq > since` |
-| `POST` | `/api/matches/:id/predictions` | Bearer (`fan`/`admin`) | `201` | `{ innings, over, bucket }` (`0-5`, `6-10`, `11+`) |
-| `GET` | `/api/matches/:id/leaderboard` | Public | `200` | Live ranked fan leaderboard |
-| `POST` | `/api/matches/:id/chat` | Bearer (`fan`/`admin`) | `201` | `{ text }`; 5 msgs/10s (`429`); abuse blocked (`422`) |
-| `POST` | `/api/matches/:id/ask` | Public or Bearer *(see note)* | `200` | `{ question }` → `{ "answer": "..." }` |
-| `POST` | `/api/matches/:id/simulate` | Bearer (**`admin` only**) | `200` | Non-admin `403`, unauth `401` |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Optional (anonymous read allowed) | `101` | Raw JSON `{ "type": "ball", "seq": <int>, ... }` |
+| `GET` | `/api/health` | Public | `200` | Returns `{ "status": "ok" }` *(Implemented)* |
+| `POST` | `/api/auth/signup` | Public | `201` | `{ email, password, name }` → `{ token, user }` *(Implemented — M1)* |
+| `POST` | `/api/auth/login` | Public | `200` | `{ email, password }` → `{ token, user }` *(Implemented — M1)* |
+| `GET` | `/api/matches` | Public | `200` | Lists matches incl. always-live `demo` *(Implemented — M2/M3)* |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | `200` | `{ "balls": [...] }` every ball with `seq > since` *(Implemented — M2)* |
+| `POST` | `/api/matches/:id/predictions` | Bearer (`fan`/`admin`) | `201` | `{ innings, over, bucket }` (+ optional `cycle`); `20/60s` per-`user_id` limit *(Implemented — M4)* |
+| `GET` | `/api/matches/:id/leaderboard` | Public | `200` | Live ranked fan leaderboard (`?cycle=&limit=&offset=`, zero PII) *(Implemented — M4)* |
+| `POST` | `/api/matches/:id/chat` | Bearer (`fan`/`admin`) | `201` | `{ text }`; 5 msgs/10s (`429`); abuse blocked (`422`) *(Planned — M5)* |
+| `POST` | `/api/matches/:id/ask` | Public or Bearer *(see note)* | `200` | `{ question }` → `{ "answer": "..." }` *(Planned — M6)* |
+| `POST` | `/api/matches/:id/simulate` | Bearer (**`admin` only**) | `200` | Non-admin `403`, unauth `401` *(Implemented — M3)* |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Optional (anonymous read allowed) | `101` | Raw JSON `{ "type": "ball", "seq": <int>, ... }` *(Implemented — M3; `prediction_scored` M4)* |
 
 > **Important Note on `POST /api/matches/:id/ask` Auth:** Keeping `ask` accessible to anonymous **and** authenticated users (with stricter per-IP rate limiting for anonymous callers, e.g., 10 req/min/IP) ensures automated tests work whether or not they send a Bearer token, while protecting LLM quotas! Flagged for owner confirmation in Doc `15`.
 
@@ -203,24 +203,30 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 ---
 
-### 3.6 `POST /api/matches/:id/predictions`
-- **Auth:** Bearer required (`fan` or `admin`). Unauth → `401`.
-- **Request Body:**
+### 3.6 `POST /api/matches/:id/predictions` *(Implemented — M4, `feat/predictions-leaderboard`)*
+- **Auth:** Bearer required (`fan` or `admin`). Missing/invalid/expired/disabled token → `401`. (`user_id` is derived strictly from the authenticated token — never from request body.)
+- **Rate Limit:** Sliding-window `20 / 60s` per `user_id` (`pred:create:{user_id}`; configurable via `predictions_rate_limit`, `predictions_rate_window_seconds`). Exceeded → `429 RATE_LIMITED` + `Retry-After`.
+- **Path Param:** `match_id` (`min_length=1`, `max_length=64`).
+- **Request Body (`PredictionCreateRequest`, `extra="ignore"`):**
 ```json
 {
   "innings": 1,
   "over": 8,
-  "bucket": "6-10"
+  "bucket": "6-10",
+  "cycle": 1
 }
 ```
+  *(The `cycle` field is **optional** — `{ "innings", "over", "bucket" }` remains fully valid per the official contract. The frontend passes displayed `current_cycle` so a demo-loop rollover returns `409 CYCLE_CHANGED` instead of silently betting on a new loop.)*
 - **Validation & Server Rules:**
-  - `innings` ∈ `{1, 2}`
-  - `over` ∈ `[1, match.overs_per_innings]` *(1-indexed; see Ambiguity A1)*
-  - `bucket` ∈ `{"0-5", "6-10", "11+"}` (anything else → `422`)
-  - Reject if `innings != match.current_innings_number` (`409` `"INNINGS_CLOSED"` or future innings validation — allow current innings only, or future innings of current match? Recommend: allow `innings == current_innings_number` and `over` not yet started!)
-  - Reject if any delivery for `(match_id, current_cycle, innings, over)` already exists (`409` `"PREDICTION_LOCKED"`)
-  - Reject if user already predicted `(match_id, current_cycle, innings, over)` (`409` `"DUPLICATE_PREDICTION"`)
-- **Response `201 Created`:**
+  - `innings`: `StrictInt`, `1` or `2` (rejects `bool`, `float`, `0`, `3` → `422`).
+  - `over`: `StrictInt`, `1..50`, further validated against `match.overs_per_innings` (`422 INVALID_OVER`). **1-indexed**, matching `deliveries.over_number` and `open_prediction_over`.
+  - `bucket`: `Literal["0-5", "6-10", "11+"]` (anything else → `422`).
+  - `cycle`: optional `StrictInt >= 1`; if provided and `cycle != match.current_cycle` → `409 CYCLE_CHANGED`.
+  - Match must be `live` (`409 MATCH_NOT_LIVE`); `innings < current_innings_number` → `409 INNINGS_CLOSED`; `innings > current_innings_number` → `409 INNINGS_NOT_STARTED`; `innings.status != "live"` → `409 INNINGS_CLOSED`.
+  - Reject if **any** delivery (legal **or** illegal `wide`/`no_ball`) exists for `(innings_id, over)` → `409 PREDICTION_LOCKED`. Defense-in-depth check on `over_settlements` also returns `409 PREDICTION_LOCKED`.
+  - Reject duplicate `(match_id, cycle_number, innings_number, over_number, user_id)` via SQLSTATE `23505` → `409 DUPLICATE_PREDICTION`.
+  - **API vs UI note:** The API intentionally accepts **any unstarted future over** in the current live innings (`1..overs_per_innings`, and early innings completion voids unstarted future overs); the Match Centre UI presents only `open_prediction_over` (the next unstarted over).
+- **Response `201 Created` (`PredictionCreateResponse`):**
 ```json
 {
   "prediction": {
@@ -233,22 +239,33 @@ Every path, HTTP method, query parameter, request field, and response field mand
     "status": "pending",
     "actual_runs": null,
     "points_awarded": null,
-    "created_at": "2026-12-22T14:32:10Z"
+    "created_at": "2026-12-25T13:15:00Z",
+    "scored_at": null
   }
 }
 ```
-- **Errors:** `401`, `404`, `409`, `422`.
+- **Errors:** `401` (`AUTHENTICATION_REQUIRED` / `INVALID_TOKEN`), `404` (`MATCH_NOT_FOUND`), `409` (`PREDICTION_LOCKED`, `DUPLICATE_PREDICTION`, `CYCLE_CHANGED`, `MATCH_NOT_LIVE`, `INNINGS_CLOSED`, `INNINGS_NOT_STARTED`), `422` (`VALIDATION_ERROR`, `INVALID_OVER`), `429` (`RATE_LIMITED`).
 
 ---
 
-### 3.7 `GET /api/matches/:id/leaderboard?cycle=<n>&limit=<n>`
-- **Auth:** None
-- **Query Params:** `cycle` optional (defaults to cumulative across all cycles for `demo`, per Ambiguity A3); `limit` default `50`, max `100`.
-- **Response `200 OK`:**
+### 3.7 `GET /api/matches/:id/leaderboard?cycle=<n>&limit=<n>&offset=<n>` *(Implemented — M4, `feat/predictions-leaderboard`)*
+- **Auth:** None (public read — anonymous allowed).
+- **Path Param:** `match_id` (`min_length=1`, `max_length=64`).
+- **Query Params:**
+  - `cycle` (optional `int >= 1`): defaults to cumulative across all cycles (`scope: "cumulative"`, `cycle: null`). When provided, filters to that cycle (`scope: "cycle"`, `cycle: <n>`).
+  - `limit` (`int`, default `50`, `1 <= limit <= 100`).
+  - `offset` (`int`, default `0`, `0 <= offset <= 1000`).
+- **Ranking & Exclusions:** Only rows with `status = 'scored'` appear. Deterministic order: `points DESC, exact_hits DESC, adjacent_hits DESC, earliest_exact_at ASC NULLS LAST, user_id ASC`. 1-based positional `rank = offset + idx + 1`.
+- **Privacy Guarantee (Zero PII):** `LeaderboardEntryResponse` returns **only** `rank`, `user_id`, `name`, `points`, `exact_hits`, `adjacent_hits`, and `predictions_scored` — never `email`, `password_hash`, `role`, `is_active`, `created_at`, or individual pending/unscored bets.
+- **Response `200 OK` (`LeaderboardResponse`):**
 ```json
 {
   "match_id": "demo",
   "scope": "cumulative",
+  "cycle": null,
+  "total_ranked": 12,
+  "limit": 50,
+  "offset": 0,
   "leaderboard": [
     {
       "rank": 1,
@@ -262,6 +279,7 @@ Every path, HTTP method, query parameter, request field, and response field mand
   ]
 }
 ```
+- **Errors:** `404` (`MATCH_NOT_FOUND`), `422` (out-of-range query params).
 
 ---
 
@@ -370,7 +388,7 @@ Every path, HTTP method, query parameter, request field, and response field mand
 | `GET` | `/api/matches/:id` | Public | **Implemented (M2)** | Detailed match state, current scoreboard, `open_prediction_over`, current-cycle `innings_list` |
 | `GET` | `/api/matches/:id/scoreboard` | Public | **Implemented (M2)** | Authoritative batting scorecard, bowling figures, extras breakdown, fall of wickets, over-by-over summary (`?cycle=&innings=`) |
 | `GET` | `/api/matches/:id/chat?limit=50&before=<iso>` | Public | Planned | Cursor-paginated approved chat history |
-| `GET` | `/api/matches/:id/predictions/me` | Bearer | Planned | Authenticated fan's predictions (pending + scored) and total score |
+| `GET` | `/api/matches/:id/predictions/me` | Bearer | **Implemented (M4)** | Authenticated fan's predictions (pending/scored/void) and match score summary |
 | `GET` | `/api/matches/:id/summaries` | Public | Planned | Persisted G2 3-highlight innings summaries |
 | `GET` | `/api/push/vapid-public-key` | Public | Planned | Returns Base64url VAPID public key (or `503` if push unconfigured) |
 | `POST` | `/api/push/subscribe` | Bearer | Planned | Stores browser `PushSubscription` (`endpoint`, `keys.p256dh`, `keys.auth`, optional `match_id`) |
@@ -390,6 +408,26 @@ No field names or response shapes change; the units and MCC Law 21 rules impleme
 | `bowler.runs_conceded` | `wide`: `extra_runs`; `no_ball`: `batter_runs + 1` (1-run no-ball penalty + bat runs — any `extra_runs - 1` from byes/leg-byes off the no-ball remain team extras only); `none` / `bye` / `leg_bye` / `penalty`: `batter_runs` (`0` for `bye`/`leg_bye`, and `extra_runs` are never charged to the bowler). |
 | `batters[].balls_faced` | Counts every delivery where `extras_type != "wide"` (no-balls count as balls faced; wides do not). |
 
+### 4.2 `GET /api/matches/:id/predictions/me` *(Additive — Implemented in M4, `feat/predictions-leaderboard`)*
+- **Auth:** Bearer required (`get_current_user`; `401` if missing/invalid/disabled). Always scoped strictly to `current_user.id` — no `user_id` query parameter (zero IDOR).
+- **Query Params:** `cycle` (optional `int >= 1`), `innings` (optional `1..2`), `status` (optional `"pending" | "scored" | "void"`), `limit` (`int`, default `50`, `1 <= limit <= 100`). Note: `summary` aggregates across the match (optionally filtered by `cycle`), while `predictions` additionally honors `innings`, `status`, and `limit` ordered by `created_at DESC, id DESC`.
+- **Response `200 OK` (`MyPredictionsResponse`):**
+```json
+{
+  "match_id": "demo",
+  "summary": {
+    "total_points": 23,
+    "exact_hits": 2,
+    "adjacent_hits": 1,
+    "predictions_scored": 4,
+    "predictions_pending": 1,
+    "predictions_void": 0
+  },
+  "predictions": [ /* PredictionResponse[] */ ]
+}
+```
+- **Errors:** `401`, `404` (`MATCH_NOT_FOUND`), `422`.
+
 ---
 
 ## 5. HTTP Status Code Contract
@@ -401,7 +439,7 @@ No field names or response shapes change; the units and MCC Law 21 rules impleme
 | `401 Unauthorized` | Missing, malformed, expired, or invalid Bearer token / bad credentials |
 | `403 Forbidden` | Authenticated user lacks required role (e.g., `fan` calling `/simulate`) |
 | `404 Not Found` | Unknown match ID or subscription |
-| `409 Conflict` | Duplicate email, duplicate prediction, prediction locked after over started |
-| `422 Unprocessable Entity` | Request schema invalid, invalid bucket, **OR abusive chat rejected by moderation** |
-| `429 Too Many Requests` | Chat `5 / 10s` exceeded, auth/ask rate limit hit (`Retry-After` header set) |
+| `409 Conflict` | Duplicate email, duplicate prediction, prediction locked after over started, cycle changed, match not live, innings closed/not started |
+| `422 Unprocessable Entity` | Request schema invalid, invalid bucket/over, **OR abusive chat rejected by moderation** |
+| `429 Too Many Requests` | Prediction `20 / 60s` per-user limit, chat `5 / 10s` exceeded, auth/ask rate limit hit (`Retry-After` header set) |
 | `503 Service Unavailable` | `/api/health/ready` only (DB unreachable or simulator stalled) |

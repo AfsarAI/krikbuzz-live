@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     auth_signup_rate_limit: int = Field(default=10, ge=1, le=1000)
     auth_login_rate_limit: int = Field(default=15, ge=1, le=1000)
     auth_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
+    predictions_rate_limit: int = Field(default=20, ge=1, le=1000)
+    predictions_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
 
     # Demo simulator & native WebSocket hub configuration
     demo_match_id: str = "demo"

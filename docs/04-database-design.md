@@ -2,21 +2,21 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Draft |
+| **Status** | Draft *(6 of 11 tables implemented through migration `20261225_0004`)* |
 | **Last reviewed** | 2026-12-25 |
 | **Source-of-truth tier** | Tier 4 (Schema Design) enforcing Tier 1 (Official Contract & Scoring Rules) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [05-api-specification.md](05-api-specification.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [07-ai-system-design.md](07-ai-system-design.md) |
-| **Open decisions** | Demo retention pruning policy (keep last 20,000 deliveries vs keep all on OCI 200 GB disk), cumulative vs per-cycle leaderboard default, 1-indexed `over_number` confirmation |
+| **Open decisions** | Demo retention pruning policy (keep last 20,000 deliveries vs keep all on OCI 200 GB disk); M4 implemented defaults: cumulative leaderboard (`?cycle=` opt-in) and 1-indexed `over_number` |
 
 ---
 
 ## 1. Design Principles
 
-1. **PostgreSQL as Single Source of Truth:** Every delivery, prediction, chat message, summary, and subscription is committed to PostgreSQL before being exposed or broadcast.
+1. **PostgreSQL as Single Source of Truth:** Every delivery, prediction, over settlement, chat message, summary, and subscription is committed to PostgreSQL before being exposed or broadcast.
 2. **Monotonic Sequence Authority:** `matches.current_seq` (`BIGINT`) is incremented inside a `SELECT ... FOR UPDATE` transaction on the match row — guaranteeing gap-free, strictly increasing `seq` per match even across concurrent requests or multiple instances.
 3. **Immutable Event Log + Write-Time Snapshots:** `deliveries` rows are append-only (except async `commentary_*` updates). Running totals (`cumulative_runs`, `cumulative_wickets`, `cumulative_legal_balls`) are computed atomically in the insert transaction for O(1) scoreboard reads and exact historical WS replay snapshots.
-4. **Loop-Safe Demo Architecture (`cycle_number`):** Because `demo` loops forever while `seq` keeps growing monotonically, `innings` and `predictions` include `cycle_number`. Loop 2 resets the scoreboard cleanly and unlocks fresh predictions **without** resetting `seq`!
-5. **No Unnecessary Tables:** No standalone `leaderboard` table (derived via indexed SQL aggregation on `predictions`); no bloated event-bus tables. Exactly **10 tables**, each tied directly to a requirement.
+4. **Loop-Safe Demo Architecture (`cycle_number`):** Because `demo` loops forever while `seq` keeps growing monotonically, `innings`, `predictions`, and `over_settlements` include `cycle_number`. Loop 2 resets the scoreboard cleanly and unlocks fresh predictions **without** resetting `seq`!
+5. **No Unnecessary Tables:** No standalone `leaderboard` table (derived via indexed SQL aggregation on `predictions`); no bloated event-bus tables. Exactly **11 tables**, each tied directly to a requirement (the original 10 plus `over_settlements` added in M4 migration `20261225_0004` as the durable single-row settlement idempotency/audit marker, even when zero fans predicted an over).
 
 ---
 
@@ -31,11 +31,14 @@ erDiagram
     matches ||--o{ innings : "contains"
     matches ||--o{ deliveries : "records"
     matches ||--o{ predictions : "scopes"
+    matches ||--o{ over_settlements : "settles"
     matches ||--o{ chat_messages : "hosts"
     matches ||--o{ push_subscriptions : "targets"
     matches ||--o{ innings_summaries : "summarizes"
 
     innings ||--o{ deliveries : "groups"
+    innings ||--o{ predictions : "scopes_context"
+    innings ||--o{ over_settlements : "records_settlement"
     innings ||--o| innings_summaries : "summarized_by"
 
     users {
@@ -129,15 +132,32 @@ erDiagram
         uuid id PK
         varchar match_id FK
         int cycle_number
-        int innings_number
-        int over_number
+        smallint innings_number
+        smallint over_number
         uuid user_id FK
         varchar bucket
         varchar status
         int actual_runs
-        int points_awarded
+        smallint points_awarded
         timestamptz created_at
         timestamptz scored_at
+    }
+
+    over_settlements {
+        uuid id PK
+        varchar match_id FK
+        uuid innings_id FK
+        int cycle_number
+        smallint innings_number
+        smallint over_number
+        int actual_runs
+        varchar winning_bucket
+        smallint deliveries_count
+        smallint legal_balls
+        varchar settlement_reason
+        bigint trigger_seq "no FK to deliveries"
+        int predictions_scored
+        timestamptz settled_at
     }
 
     chat_messages {
@@ -209,13 +229,13 @@ erDiagram
 | `updated_at` | `TIMESTAMPTZ` | NO | `now()` | From `TimestampMixin` (`onupdate=func.now()`) |
 
 - **Indexes:** Functional unique index `uq_users_email_lower` on `lower(email)` (defense in depth alongside `uq_users_email` and `ck_users_email_normalized`).
-- **Remaining 6 tables (`innings_summaries` through `ai_usage_logs`):** *Planned for subsequent vertical slices (M3–M6).*
+- **Remaining 5 planned tables (`innings_summaries`, `chat_messages`, `push_subscriptions`, `ai_commentary_cache`, `ai_usage_logs`):** *Planned for subsequent vertical slices (M5–M6, B2).* (`predictions` and `over_settlements` are implemented in migration `20261225_0004`.)
 
 ### 3.2 `matches` *(Implemented — Migration `20261225_0003`)*
 - **Purpose:** Match configuration, live simulator control, and authoritative monotonic `seq` counter.
 - **Implemented ORM & migration:** `backend/app/matches/models.py` (`Match`), `backend/alembic/versions/20261225_0003_create_matches_innings_deliveries.py`.
 - **Relationships:** 1:N to `innings`, `deliveries` *(implemented)*; `predictions`, `chat_messages`, `innings_summaries`, `push_subscriptions` *(planned)*.
-- **Design note on teams/players:** Teams (`team_a`, `team_b`, `batting_team`, `bowling_team`) and player names (`batter`, `non_striker`, `bowler`, `dismissed_batter`, `fielder`) are stored as trimmed string columns rather than separate `teams`/`players` tables, preserving the lean 10-table architecture.
+- **Design note on teams/players:** Teams (`team_a`, `team_b`, `batting_team`, `bowling_team`) and player names (`batter`, `non_striker`, `bowler`, `dismissed_batter`, `fielder`) are stored as trimmed string columns rather than separate `teams`/`players` tables, preserving the lean 11-table architecture.
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|
@@ -321,28 +341,61 @@ erDiagram
 | `model_used` | `VARCHAR(100)` | YES | `NULL` | |
 | `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
 
-### 3.6 `predictions`
+### 3.6 `predictions` *(Implemented — Migration `20261225_0004`)*
 - **Purpose:** Fan over-run bucket predictions and deterministic scoring results.
+- **Implemented ORM & migration:** `backend/app/predictions/models.py` (`Prediction`), `backend/alembic/versions/20261225_0004_create_predictions_tables.py` (`down_revision = "20261225_0003"`).
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|
-| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
-| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
-| `cycle_number` | `INT` | NO | — | Current `matches.current_cycle` at submission time |
-| `innings_number` | `SMALLINT` | NO | — | `CHECK (innings_number IN (1, 2))` |
-| `over_number` | `SMALLINT` | NO | — | 1-indexed target over (`1..overs_per_innings`) |
-| `user_id` | `UUID` | NO | — | `FK -> users.id ON DELETE CASCADE` |
-| `bucket` | `VARCHAR(8)` | NO | — | `CHECK (bucket IN ('0-5','6-10','11+'))` |
-| `status` | `VARCHAR(16)` | NO | `'pending'` | `CHECK (status IN ('pending','scored','void'))` |
-| `actual_runs` | `INT` | YES | `NULL` | Runs scored in that over across all deliveries incl. extras |
-| `points_awarded` | `SMALLINT` | YES | `NULL` | `CHECK (points_awarded IS NULL OR points_awarded IN (0, 3, 10))` |
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` (`pk_predictions`) |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` (`fk_predictions_match_id_matches`) |
+| `cycle_number` | `INT` | NO | — | `ck_predictions_cycle_positive` (`cycle_number >= 1`) |
+| `innings_number` | `SMALLINT` | NO | — | `ck_predictions_innings_number_valid` (`IN (1, 2)`) |
+| `over_number` | `SMALLINT` | NO | — | `ck_predictions_over_number_positive` (`>= 1`, 1-indexed) |
+| `user_id` | `UUID` | NO | — | `FK -> users.id ON DELETE CASCADE` (`fk_predictions_user_id_users`) |
+| `bucket` | `VARCHAR(8)` | NO | — | `ck_predictions_bucket_valid` (`IN ('0-5', '6-10', '11+')`) |
+| `status` | `VARCHAR(16)` | NO | `'pending'` | `ck_predictions_status_valid` (`IN ('pending', 'scored', 'void')`) |
+| `actual_runs` | `INT` | YES | `NULL` | Runs scored in that over across all deliveries incl. extras (no upper cap) |
+| `points_awarded` | `SMALLINT` | YES | `NULL` | `IN (0, 3, 10)` when `status = 'scored'` |
 | `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
-| `scored_at` | `TIMESTAMPTZ` | YES | `NULL` | |
+| `scored_at` | `TIMESTAMPTZ` | YES | `NULL` | Set when transitioned to `'scored'` or `'void'` |
 
-- **Unique Constraint:** `UNIQUE (match_id, cycle_number, innings_number, over_number, user_id)` — **enforces 1 prediction per fan per over under race conditions!**
+- **Composite FK:** `fk_predictions_innings_context`: `(match_id, cycle_number, innings_number)` → `innings(match_id, cycle_number, innings_number) ON DELETE CASCADE` (validates against `uq_innings_match_cycle_number`).
+- **Unique Constraint:** `uq_predictions_user_over`: `UNIQUE (match_id, cycle_number, innings_number, over_number, user_id)` — **enforces 1 prediction per fan per over under race conditions!**
+- **State Consistency CHECK (`ck_predictions_state_consistent`):**
+  `(status = 'pending' AND actual_runs IS NULL AND points_awarded IS NULL AND scored_at IS NULL) OR (status = 'scored' AND actual_runs IS NOT NULL AND actual_runs >= 0 AND points_awarded IN (0, 3, 10) AND scored_at IS NOT NULL) OR (status = 'void' AND actual_runs IS NULL AND points_awarded IS NULL AND scored_at IS NOT NULL)`
 - **Indexes:**
-  - `(match_id, status, cycle_number, innings_number, over_number)` — fast batch settlement at over end.
-  - `(match_id, user_id, points_awarded)` WHERE `status = 'scored'` — fast leaderboard aggregation.
+  - `ix_predictions_settlement_lookup`: `(match_id, status, cycle_number, innings_number, over_number)` — fast batch settlement at over end.
+  - `ix_predictions_leaderboard_scored`: `(match_id, user_id, points_awarded)` `WHERE status = 'scored'` — partial index for cumulative leaderboard aggregation.
+  - `ix_predictions_user_history`: `(match_id, user_id, created_at DESC)` — fast `/predictions/me` history reads.
+  - `ix_predictions_leaderboard_cycle`: `(match_id, cycle_number, user_id)` `WHERE status = 'scored'` — partial index for optional `?cycle=` leaderboard filter.
+
+### 3.6.1 `over_settlements` *(Implemented — Migration `20261225_0004`)*
+- **Purpose:** Durable single-row idempotency and audit marker created exactly once per settled over (including overs with `0` fan predictions), enabling multi-worker `INSERT ... ON CONFLICT DO NOTHING RETURNING id` gating so settlements and `prediction_scored` events never double-fire.
+- **Implemented ORM & migration:** `backend/app/predictions/models.py` (`OverSettlement`), `backend/alembic/versions/20261225_0004_create_predictions_tables.py`.
+
+| Column | Type | Nullable | Default | Constraints / Notes |
+|---|---|---|---|---|
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` (`pk_over_settlements`) |
+| `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` (`fk_over_settlements_match_id_matches`) |
+| `innings_id` | `UUID` | NO | — | `FK -> innings.id ON DELETE CASCADE` (`fk_over_settlements_innings_id_innings`) |
+| `cycle_number` | `INT` | NO | — | `ck_over_settlements_cycle_positive` (`>= 1`) |
+| `innings_number` | `SMALLINT` | NO | — | `ck_over_settlements_innings_number_valid` (`IN (1, 2)`) |
+| `over_number` | `SMALLINT` | NO | — | `ck_over_settlements_over_number_positive` (`>= 1`) |
+| `actual_runs` | `INT` | NO | — | `ck_over_settlements_actual_runs_non_negative` (`>= 0`) |
+| `winning_bucket` | `VARCHAR(8)` | NO | — | `ck_over_settlements_winning_bucket_valid` (`IN ('0-5', '6-10', '11+')`) |
+| `deliveries_count` | `SMALLINT` | NO | — | `ck_over_settlements_deliveries_count_positive` (`>= 1`) |
+| `legal_balls` | `SMALLINT` | NO | — | `ck_over_settlements_legal_balls_range` (`BETWEEN 0 AND 6`; `0` allowed for all-out on opening wide!) |
+| `settlement_reason` | `VARCHAR(24)` | NO | — | `ck_over_settlements_settlement_reason_valid` (`IN ('over_completed', 'innings_completed')`) |
+| `trigger_seq` | `BIGINT` | NO | — | `ck_over_settlements_trigger_seq_positive` (`>= 1`); **intentionally NO FK to `deliveries`** so future delivery retention pruning never breaks or cascades settlements |
+| `predictions_scored` | `INT` | NO | `0` | `ck_over_settlements_predictions_scored_non_negative` (`>= 0`) |
+| `settled_at` | `TIMESTAMPTZ` | NO | `now()` | |
+
+- **Composite FK:** `fk_over_settlements_innings_context`: `(match_id, cycle_number, innings_number)` → `innings(match_id, cycle_number, innings_number) ON DELETE CASCADE`.
+- **Unique Constraints:**
+  - `uq_over_settlements_context`: `UNIQUE (match_id, cycle_number, innings_number, over_number)`
+  - `uq_over_settlements_innings_over`: `UNIQUE (innings_id, over_number)`
+- **Index:** `ix_over_settlements_match_settled`: `(match_id, settled_at DESC)`.
 
 ### 3.7 `chat_messages`
 - **Purpose:** Persisted match-specific fan chat. Rejected/abusive messages (HTTP 422) are **never** broadcast and optionally not stored (or stored only with `is_visible=false` for moderation audit; default recommendation: **do not persist abusive plaintext beyond a short-lived redacted metric/log** to reduce privacy/abuse liability — keep `moderation_status = 'approved'` & `is_visible = true` for published rows, plus optional anonymized counter in `ai_usage_logs`!).
@@ -497,20 +550,19 @@ LIMIT :limit;
 
 1. **Insert Delivery + Update Match/Innings + Settle Over Predictions** — executed in **one ACID transaction**:
    - `SELECT * FROM matches WHERE id = :id FOR UPDATE` (serializes all writers for that match)
-   - Determine active `innings` (or create next innings / advance `current_cycle` if previous innings completed!)
-   - Compute `next_seq = match.current_seq + 1`, `is_legal`, `over_number`, `delivery_in_over`, `legal_ball_number`, running totals
-   - `INSERT INTO deliveries ...`
+   - Determine active `innings` (`FOR UPDATE`) and insert/flush delivery (`next_seq = match.current_seq + 1`)
    - `UPDATE innings SET total_runs=..., wickets=..., legal_balls=...`
    - If over completed (6th legal ball) OR innings completed (all out / max overs / target chased):
-     - `SELECT SUM(total_runs) FROM deliveries WHERE innings_id = :iid AND over_number = :over`
-     - `UPDATE predictions SET actual_runs=..., points_awarded=..., status='scored', scored_at=now() WHERE match_id=:mid AND cycle_number=:c AND innings_number=:inn AND over_number=:over AND status='pending'`
-   - `UPDATE matches SET current_seq = :next_seq, last_ball_at = now(), ...`
-   - `COMMIT`
-   - **Only after `COMMIT` succeeds** publish WebSocket events and enqueue async AI/Push tasks!
-2. **Submit Prediction** — single transaction with lock check:
-   - Check `EXISTS (SELECT 1 FROM deliveries WHERE match_id=:mid AND cycle_number=:c AND innings_number=:inn AND over_number=:over)` → if true, return `409 Conflict` (`"Over already started; predictions are locked"`).
-   - Attempt `INSERT INTO predictions (...)` → catch `UniqueViolationError` (`23505`) and return `409 Conflict` (`"Prediction already submitted for this over"`).
-   - Note: subtle race between prediction INSERT and ball 1 INSERT is closed by taking `SELECT id FROM matches WHERE id=:mid FOR SHARE` (or `FOR UPDATE` — fast at 0.33 balls/s!) before checking whether the over has started!
+     - Call `settle_over_in_tx()`: aggregate `SUM(total_runs)`, `COUNT(*)`, `COUNT(*) FILTER (WHERE is_legal)` for `(innings_id, over_number)`, then `INSERT INTO over_settlements (...) VALUES (...) ON CONFLICT (match_id, cycle_number, innings_number, over_number) DO NOTHING RETURNING id`. If already settled (`None`), skip updating predictions and emit zero duplicate events.
+     - Single atomic `CASE` `UPDATE predictions SET actual_runs=..., points_awarded=..., status='scored', scored_at=:ts WHERE match_id=:mid AND cycle_number=:c AND innings_number=:inn AND over_number=:over AND status='pending' RETURNING id`, then store `predictions_scored = len(updated_ids)` on `over_settlements`.
+   - If innings completed: call `void_future_innings_predictions_in_tx()` to mark unstarted future overs (`over_number > :over AND status = 'pending'`) as `'void'`.
+   - `UPDATE matches SET current_seq = :next_seq, last_ball_at = now(), ...` → `COMMIT`.
+   - **Only after `COMMIT` succeeds** publish WebSocket events (`cycle_started` → `ball` → `prediction_scored`) and enqueue async AI/Push tasks!
+   - On `reset_match_cycle()`, call `void_cycle_predictions_in_tx()` before incrementing `current_cycle` so outgoing pending rows never orphan.
+2. **Submit Prediction** — single transaction with deadlock-free lock hierarchy (`matches` → `innings` → `deliveries` / `over_settlements` / `predictions`):
+   - `SELECT * FROM matches WHERE id = :mid FOR SHARE` → `SELECT * FROM innings WHERE ... FOR SHARE` (allows parallel fan submissions while strictly blocking against `record_delivery()`'s `FOR UPDATE`).
+   - Check `EXISTS (SELECT 1 FROM deliveries WHERE innings_id=:iid AND over_number=:over)` (legal **or** illegal `wide`/`no_ball`) plus defense-in-depth `EXISTS (SELECT 1 FROM over_settlements WHERE innings_id=:iid AND over_number=:over)` → if true, return `409 Conflict` (`PREDICTION_LOCKED`).
+   - Attempt `INSERT INTO predictions (...)` → catch `IntegrityError` scoped specifically to SQLSTATE `23505` and return `409 Conflict` (`DUPLICATE_PREDICTION`).
 
 ---
 

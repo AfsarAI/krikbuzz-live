@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchMatchBalls } from '../api/matches'
 import { buildWsUrl } from '../config/env'
-import type { BallEvent, BallsListResponse, WsServerEvent } from '../types/api'
+import type {
+  BallEvent,
+  BallsListResponse,
+  PredictionScoredEvent,
+  WsServerEvent,
+} from '../types/api'
 
 export type StreamConnectionState =
   | 'connecting'
@@ -21,6 +26,9 @@ interface UseMatchStreamResult {
   historyTruncated: boolean
   streamError: string | null
   cycleVersion: number
+  predictionVersion: number
+  lastPredictionScored: PredictionScoredEvent | null
+  syncVersion: number
   reconnectNow: () => void
 }
 
@@ -47,6 +55,9 @@ interface StreamState {
   historyTruncated: boolean
   streamError: string | null
   cycleVersion: number
+  predictionVersion: number
+  lastPredictionScored: PredictionScoredEvent | null
+  syncVersion: number
 }
 
 function emptyStreamState(matchId: string): StreamState {
@@ -58,6 +69,9 @@ function emptyStreamState(matchId: string): StreamState {
     historyTruncated: false,
     streamError: null,
     cycleVersion: 0,
+    predictionVersion: 0,
+    lastPredictionScored: null,
+    syncVersion: 0,
   }
 }
 
@@ -292,12 +306,25 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
             historyTruncated: payload.history_truncated,
             lastSeenSeq: latestSeq,
             connectionState: 'live',
+            syncVersion: s.syncVersion + 1,
           }))
           return
         }
 
         if (payload.type === 'cycle_started') {
           updateState((s) => ({ ...s, cycleVersion: s.cycleVersion + 1 }))
+          return
+        }
+
+        if (payload.type === 'prediction_scored') {
+          if (payload.match_id && payload.match_id !== matchId) {
+            return
+          }
+          updateState((s) => ({
+            ...s,
+            predictionVersion: s.predictionVersion + 1,
+            lastPredictionScored: payload,
+          }))
           return
         }
 
@@ -412,6 +439,9 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
     historyTruncated: current.historyTruncated,
     streamError: current.streamError,
     cycleVersion: current.cycleVersion,
+    predictionVersion: current.predictionVersion,
+    lastPredictionScored: current.lastPredictionScored,
+    syncVersion: current.syncVersion,
     reconnectNow,
   }
 }

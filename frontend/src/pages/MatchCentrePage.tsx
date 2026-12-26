@@ -14,6 +14,9 @@ import {
 import { Link, useParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { fetchMatchDetail, fetchMatchScoreboard } from '../api/matches'
+import { LeaderboardPanel } from '../components/match/LeaderboardPanel'
+import { PredictionsPanel } from '../components/match/PredictionsPanel'
+import { useAuth } from '../context/AuthContext'
 import { useMatchStream, type StreamConnectionState } from '../hooks/useMatchStream'
 import type { BallEvent } from '../types/api'
 
@@ -105,6 +108,7 @@ function describeDelivery(ball: BallEvent): string {
 
 export function MatchCentrePage() {
   const { id = 'demo' } = useParams<{ id: string }>()
+  const { isAuthenticated } = useAuth()
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState<MatchTabId>('feed')
   const [ballFilter, setBallFilter] = useState<BallFilterId>('all')
@@ -129,6 +133,12 @@ export function MatchCentrePage() {
   const stream = useMatchStream(id, matchExists)
 
   const prevConnectionStateRef = useRef<StreamConnectionState>(stream.connectionState)
+  const prevVersionsRef = useRef({
+    matchId: id,
+    predictionVersion: 0,
+    cycleVersion: 0,
+    syncVersion: 0,
+  })
 
   // Refresh authoritative REST detail + scoreboard once live (avoid invalidating per replayed ball).
   useEffect(() => {
@@ -136,7 +146,13 @@ export function MatchCentrePage() {
     prevConnectionStateRef.current = stream.connectionState
 
     if (!matchExists || stream.connectionState !== 'live') return
-    if (stream.lastSeenSeq === 0 && stream.cycleVersion === 0) return
+    if (
+      stream.lastSeenSeq === 0 &&
+      stream.cycleVersion === 0 &&
+      stream.predictionVersion === 0
+    ) {
+      return
+    }
 
     const invalidate = () => {
       void queryClient.invalidateQueries({ queryKey: ['match', id] })
@@ -157,6 +173,48 @@ export function MatchCentrePage() {
     stream.connectionState,
     stream.cycleVersion,
     stream.lastSeenSeq,
+    stream.predictionVersion,
+  ])
+
+  // Invalidate leaderboard & personal predictions on settlements, cycle rollovers, and reconnects (not per ball).
+  useEffect(() => {
+    if (prevVersionsRef.current.matchId !== id) {
+      prevVersionsRef.current = {
+        matchId: id,
+        predictionVersion: 0,
+        cycleVersion: 0,
+        syncVersion: 0,
+      }
+    }
+    if (!matchExists || stream.connectionState !== 'live') return
+
+    const prev = prevVersionsRef.current
+    const predChanged = stream.predictionVersion > prev.predictionVersion
+    const cycleChanged = stream.cycleVersion > prev.cycleVersion
+    const reconnected = stream.syncVersion > prev.syncVersion && stream.syncVersion > 1
+
+    prevVersionsRef.current = {
+      matchId: id,
+      predictionVersion: stream.predictionVersion,
+      cycleVersion: stream.cycleVersion,
+      syncVersion: stream.syncVersion,
+    }
+
+    if (!predChanged && !cycleChanged && !reconnected) return
+
+    void queryClient.invalidateQueries({ queryKey: ['leaderboard', id] })
+    if (isAuthenticated) {
+      void queryClient.invalidateQueries({ queryKey: ['predictions', 'me', id] })
+    }
+  }, [
+    id,
+    isAuthenticated,
+    matchExists,
+    queryClient,
+    stream.connectionState,
+    stream.cycleVersion,
+    stream.predictionVersion,
+    stream.syncVersion,
   ])
 
   const match = matchQuery.data ?? null
@@ -603,23 +661,26 @@ export function MatchCentrePage() {
           </div>
         )}
 
-        {(activeTab === 'predict' ||
-          activeTab === 'chat' ||
-          activeTab === 'ask' ||
-          activeTab === 'leaderboard') && (
+        {activeTab === 'predict' && (
+          <PredictionsPanel
+            match={match}
+            connectionState={stream.connectionState}
+            lastPredictionScored={stream.lastPredictionScored}
+          />
+        )}
+
+        {activeTab === 'leaderboard' && (
+          <LeaderboardPanel match={match} connectionState={stream.connectionState} />
+        )}
+
+        {(activeTab === 'chat' || activeTab === 'ask') && (
           <div className="empty-state">
             <span className="empty-icon" aria-hidden="true">
-              {activeTab === 'predict' && <Target size={22} />}
               {activeTab === 'chat' && <MessageSquare size={22} />}
               {activeTab === 'ask' && <Sparkles size={22} />}
-              {activeTab === 'leaderboard' && <Trophy size={22} />}
             </span>
             <h2 className="empty-title">Planned for upcoming milestone</h2>
             <p className="empty-text">
-              {activeTab === 'predict' &&
-                'Over-run predictions (0-5, 6-10, 11+) and transactional locking are scheduled for M4.'}
-              {activeTab === 'leaderboard' &&
-                'Live scored leaderboard settlement (10 / 3 / 0 points) is scheduled for M4.'}
               {activeTab === 'chat' &&
                 'Realtime fan chat with 5 msg / 10s rate limit and AI moderation (HTTP 422) is scheduled for M5.'}
               {activeTab === 'ask' &&
