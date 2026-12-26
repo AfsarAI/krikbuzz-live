@@ -2,7 +2,7 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Draft *(7 of 11 tables implemented through migration `20261226_0005`)* |
+| **Status** | Draft *(10 of 11 tables implemented through migration `20261226_0006`; only optional B2 `push_subscriptions` remains)* |
 | **Last reviewed** | 2026-12-26 |
 | **Source-of-truth tier** | Tier 4 (Schema Design) enforcing Tier 1 (Official Contract & Scoring Rules) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [05-api-specification.md](05-api-specification.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [07-ai-system-design.md](07-ai-system-design.md) |

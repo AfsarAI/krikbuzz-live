@@ -317,8 +317,8 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 ---
 
-### 3.9 `POST /api/matches/:id/ask`
-- **Auth:** Optional Bearer (stricter per-IP limit for anonymous: 10/min; authenticated: 20/min).
+### 3.9 `POST /api/matches/:id/ask` & `GET /api/matches/:id/summaries` *(Implemented — M6)*
+- **Auth:** Optional Bearer (`optional_user`; per-IP limit for anonymous: `10/60s`; authenticated: `20/60s`). `GET /summaries` is public read.
 - **Request Body:**
 ```json
 {
@@ -332,20 +332,23 @@ Every path, HTTP method, query parameter, request field, and response field mand
   "grounded": true,
   "refused": false,
   "source": "llm",
-  "sources": ["innings:1", "deliveries:seq=1..39"]
+  "sources": ["innings:1.1", "deliveries:seq=1..39"],
+  "intent": "top_scorer"
 }
 ```
 - **Response `200 OK` (Unsupported Question — Explicit Refusal):**
 ```json
 {
-  "answer": "I can't determine that from the available match data. I can only answer questions about the recorded score, wickets, overs, run rate, batters, bowlers, and recent deliveries.",
+  "answer": "I can't determine that from the available match data. I can only answer questions about the recorded score, wickets, overs, run rate, target, batters, bowlers, extras, highest over, innings summary, and recent deliveries for this match.",
   "grounded": true,
   "refused": true,
   "source": "policy_refusal",
-  "sources": []
+  "sources": [],
+  "intent": "unsupported"
 }
 ```
-- **Errors:** `404` (unknown match), `422` (empty or > 400 char question), `429` (rate limit). Never returns `500` when LLM provider is down — degrades cleanly to deterministic SQL template!
+- **G2 Innings Summary (`GET /api/matches/{match_id}/summaries?cycle=<n>`):** Returns `{ "match_id": "...", "cycle": <n>, "summaries": [...] }` containing idempotently persisted 3-highlight recaps (`evidence_seq` refs, `source: "llm" | "template_fallback"`).
+- **Errors:** `404` (unknown match), `422` (empty, control chars, or `> 400` char question), `429` (rate limit + `Retry-After`). Never returns `500` when LLM provider is down — degrades cleanly to deterministic SQL template (`source: "template_fallback"`).
 
 ---
 

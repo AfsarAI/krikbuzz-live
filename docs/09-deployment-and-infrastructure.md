@@ -181,3 +181,51 @@ flowchart TB
    - External free uptime monitor (e.g., **UptimeRobot / Better Stack Free** or **GitHub Actions scheduled curl**) pings `GET /api/health/ready` every 5 minutes and emails immediately on downtime (protects live link until 31 Jan 2027!).
    - Docker healthchecks (`interval: 30s`) + `docker compose logs` with JSON log rotation (`max-size: 10m`, `max-file: 3`) so logs never fill the disk!
    - **Oracle Idle-Reclamation Note:** Oracle's Always Free documentation states an instance may be reclaimed if over a 7-day window 95th-percentile CPU, network, AND (A1 only) memory utilization are ALL < 20%. Do **not** deploy fake CPU burners (violates spirit of ToS and wastes resources); monitor real OCI metrics via console during the 40-day window and keep email alerts active (Oracle sends email prior to stopping reclaimed instances). Keeping healthy PostgreSQL buffers + real uptime traffic + keeping backups off-VM protects you if reclamation ever occurs!
+
+---
+
+## 8. Exact Production Deployment & Rollback Checklist *(Ready — Blocked on Owner Credentials)*
+
+### 8.1 Inputs Required from Owner
+1. **Linux VM** (OCI Always Free A1 or AMD Micro 1 GB fallback; open TCP `80`, `443`, UDP `443` in UFW + OCI Security List; **keep TCP `5432` and `8000` closed**).
+2. **Domain / DuckDNS** (`API_DOMAIN`, e.g., `<your-subdomain>.duckdns.org`) pointing `A` record to the VM public IP.
+3. **Let's Encrypt email** (`ACME_EMAIL`).
+4. **Static frontend host** (e.g., Cloudflare Pages project building `frontend/` with `npm run build` → `dist/`, setting build-time `VITE_API_BASE_URL=https://<API_DOMAIN>` and `VITE_WS_BASE_URL=wss://<API_DOMAIN>`).
+5. **Secrets in `.env.prod` on the VM (never commit):**
+   - `POSTGRES_PASSWORD`: URL-safe hex (`openssl rand -hex 24` — avoid `@:/#?%`).
+   - `JWT_SECRET`: CSPRNG 64-hex (`openssl rand -hex 32`).
+   - `CORS_ORIGINS`: exact HTTPS origin of deployed frontend (e.g., `https://<project>.pages.dev`, no trailing slash).
+   - Optional LLM keys: `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`.
+   - Moderation outage policy: `CHAT_MODERATION_FAIL_CLOSED=false` (Layer 1 active, uptime priority) or `true` (`503` on LLM outage).
+
+### 8.2 Bring-Up Commands (on VM)
+```bash
+cp .env.prod.example .env.prod
+chmod 600 .env.prod
+# Edit .env.prod with real values above, then start stack:
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# Provision admin account (interactive, never hardcoded):
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec api python scripts/bootstrap_admin.py
+```
+
+### 8.3 Daily Backup Cron & Public Verification
+```bash
+# Add via `crontab -e` (03:00 UTC daily, 7-day local retention):
+0 3 * * * cd /opt/krikbuzz-live && COMPOSE_FILE=docker-compose.prod.yml ./backend/scripts/backup_db.sh ./backups 7 >> ./backups/cron.log 2>&1
+
+# Verify public endpoints from outside the VM:
+curl -sf "https://${API_DOMAIN}/api/health"
+curl -sf "https://${API_DOMAIN}/api/health/ready"
+curl -sf -X POST "https://${API_DOMAIN}/api/matches/demo/ask" -H 'Content-Type: application/json' -d '{"question":"Who is the top scorer?"}'
+cd backend && uv run python scripts/ws_load_test.py --base-url "https://${API_DOMAIN}" --match-id demo --clients 50 --balls 10
+```
+
+### 8.4 Safe Rollback Procedure
+```bash
+# Roll back application code while preserving PostgreSQL volume:
+git checkout <previous-known-good-sha>
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build api
+# Only if rolling back a schema migration (after taking a fresh backup_db.sh dump!):
+# docker compose -f docker-compose.prod.yml --env-file .env.prod exec api alembic downgrade <prev_rev>
+```
+
