@@ -132,16 +132,32 @@ async def submit_prediction(
                 status_code=status.HTTP_409_CONFLICT,
             )
 
-        innings_row = await session.scalar(
-            select(Innings)
-            .where(
-                Innings.match_id == match.id,
-                Innings.cycle_number == match.current_cycle,
-                Innings.innings_number == innings,
-            )
-            .with_for_update(read=True)
+        # Combine innings FOR SHARE lock with both lock-boundary EXISTS checks while
+        # strictly preserving `matches -> innings` lock acquisition order.
+        has_delivery_expr = exists().where(
+            Delivery.innings_id == Innings.id,
+            Delivery.over_number == over,
         )
-        if innings_row is None or innings_row.status != "live":
+        has_settlement_expr = exists().where(
+            OverSettlement.innings_id == Innings.id,
+            OverSettlement.over_number == over,
+        )
+        innings_check = (
+            await session.execute(
+                select(
+                    Innings.status,
+                    has_delivery_expr.label("has_delivery"),
+                    has_settlement_expr.label("has_settlement"),
+                )
+                .where(
+                    Innings.match_id == match.id,
+                    Innings.cycle_number == match.current_cycle,
+                    Innings.innings_number == innings,
+                )
+                .with_for_update(read=True)
+            )
+        ).one_or_none()
+        if innings_check is None or innings_check.status != "live":
             raise AppError(
                 code="INNINGS_CLOSED",
                 message=f"Innings {innings} is not currently accepting predictions",
@@ -149,15 +165,7 @@ async def submit_prediction(
             )
 
         # First persisted delivery (legal OR illegal wide/no-ball) locks the over.
-        has_delivery = await session.scalar(
-            select(
-                exists().where(
-                    Delivery.innings_id == innings_row.id,
-                    Delivery.over_number == over,
-                )
-            )
-        )
-        if has_delivery:
+        if innings_check.has_delivery:
             raise AppError(
                 code="PREDICTION_LOCKED",
                 message=f"Over {over} has already started and is locked for predictions",
@@ -165,35 +173,32 @@ async def submit_prediction(
             )
 
         # Defense in depth against any already-settled over marker.
-        has_settlement = await session.scalar(
-            select(
-                exists().where(
-                    OverSettlement.innings_id == innings_row.id,
-                    OverSettlement.over_number == over,
-                )
-            )
-        )
-        if has_settlement:
+        if innings_check.has_settlement:
             raise AppError(
                 code="PREDICTION_LOCKED",
                 message=f"Over {over} has already been settled and is locked for predictions",
                 status_code=status.HTTP_409_CONFLICT,
             )
 
-        prediction = Prediction(
-            match_id=match.id,
-            cycle_number=match.current_cycle,
-            innings_number=innings,
-            over_number=over,
-            user_id=user_id,
-            bucket=bucket,
-            status="pending",
+        insert_stmt = (
+            pg_insert(Prediction)
+            .values(
+                match_id=match.id,
+                cycle_number=match.current_cycle,
+                innings_number=innings,
+                over_number=over,
+                user_id=user_id,
+                bucket=bucket,
+                status="pending",
+            )
+            .returning(Prediction)
         )
-        session.add(prediction)
         try:
+            prediction = await session.scalar(insert_stmt)
+            if prediction is None:
+                raise RuntimeError("INSERT ... RETURNING returned no prediction row")
             await session.commit()
         except IntegrityError as exc:
-            await session.rollback()
             orig = exc.orig
             sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
             if sqlstate == "23505":
@@ -207,7 +212,6 @@ async def submit_prediction(
         await session.rollback()
         raise
 
-    await session.refresh(prediction)
     return prediction
 
 
@@ -492,11 +496,6 @@ async def get_leaderboard(
     if cycle is not None:
         filters.append(Prediction.cycle_number == cycle)
 
-    total_ranked = int(
-        await session.scalar(select(func.count(func.distinct(Prediction.user_id))).where(*filters))
-        or 0
-    )
-
     points_expr = func.coalesce(func.sum(Prediction.points_awarded), 0)
     exact_hits_expr = func.count(Prediction.id).filter(Prediction.points_awarded == POINTS_EXACT)
     adjacent_hits_expr = func.count(Prediction.id).filter(
@@ -506,6 +505,7 @@ async def get_leaderboard(
     earliest_exact_expr = func.min(Prediction.scored_at).filter(
         Prediction.points_awarded == POINTS_EXACT
     )
+    total_ranked_expr = func.count().over()
 
     rows = (
         await session.execute(
@@ -516,6 +516,7 @@ async def get_leaderboard(
                 exact_hits_expr.label("exact_hits"),
                 adjacent_hits_expr.label("adjacent_hits"),
                 scored_count_expr.label("predictions_scored"),
+                total_ranked_expr.label("total_ranked"),
             )
             .join(User, User.id == Prediction.user_id)
             .where(*filters)
@@ -531,6 +532,18 @@ async def get_leaderboard(
             .offset(offset)
         )
     ).all()
+
+    if rows:
+        total_ranked = int(rows[0].total_ranked)
+    elif offset > 0:
+        total_ranked = int(
+            await session.scalar(
+                select(func.count(func.distinct(Prediction.user_id))).where(*filters)
+            )
+            or 0
+        )
+    else:
+        total_ranked = 0
 
     scope: Literal["cumulative", "cycle"] = "cycle" if cycle is not None else "cumulative"
     leaderboard = [

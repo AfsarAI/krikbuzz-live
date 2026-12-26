@@ -1329,5 +1329,10 @@ async def test_leaderboard_tie_breaking_exclusions_and_cycle_scopes() -> None:
                 (3, u_30_adj.id),
                 (4, u_10_early.id),
             ]
+
+            # Empty page past total_ranked still reports exact total_ranked (fallback count).
+            past_end = await get_leaderboard(session, match_id=match_id, limit=2, offset=20)
+            assert past_end.total_ranked == 6
+            assert past_end.leaderboard == []
     finally:
         await _cleanup(db, match_id, [u.id for u in users])

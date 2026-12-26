@@ -207,7 +207,7 @@ export function PredictionsPanel({
 
   const myPredictionsQuery = useQuery({
     queryKey: ['predictions', 'me', match.id, user?.id, 'all'],
-    queryFn: ({ signal }) => fetchMyPredictions(match.id, token!, { limit: 50, signal }),
+    queryFn: ({ signal }) => fetchMyPredictions(match.id, token!, { limit: 100, signal }),
     enabled: isAuthenticated && Boolean(token),
     retry: 1,
   })
