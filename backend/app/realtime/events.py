@@ -156,6 +156,54 @@ def build_chat_event(
     }
 
 
+def build_commentary_event(
+    *,
+    match_id: str,
+    cycle: int,
+    innings: int,
+    seq: int,
+    commentary: str,
+    commentary_status: str,
+    commentary_source: str,
+) -> dict[str, Any]:
+    """Build non-blocking WS `commentary` patch frame (never alters scoreboard)."""
+    return {
+        "type": "commentary",
+        "match_id": match_id,
+        "cycle": cycle,
+        "innings": innings,
+        "seq": seq,
+        "commentary": commentary,
+        "commentary_status": commentary_status,
+        "commentary_source": commentary_source,
+    }
+
+
+def build_innings_summary_event(
+    *,
+    summary_id: object,
+    innings_id: object,
+    match_id: str,
+    cycle: int,
+    innings: int,
+    highlights: list[dict[str, Any]],
+    source: str,
+    model_used: str | None,
+) -> dict[str, Any]:
+    """Build G2 WS `innings_summary` frame containing 3 grounded highlights."""
+    return {
+        "type": "innings_summary",
+        "id": str(summary_id),
+        "innings_id": str(innings_id),
+        "match_id": match_id,
+        "cycle": cycle,
+        "innings": innings,
+        "highlights": highlights,
+        "source": source,
+        "model_used": model_used,
+    }
+
+
 def build_ping_event() -> dict[str, Any]:
     return {
         "type": "ping",

@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from fastapi import status
 from sqlalchemy import select
@@ -45,6 +46,9 @@ from app.simulator.lock import SimulatorLeaderLock
 from app.simulator.roster import get_squad_for_team
 from app.simulator.schemas import SimulatedOutcomeInput, SimulateResponse
 
+if TYPE_CHECKING:
+    from app.ai.worker import AIWorker
+
 logger = logging.getLogger(__name__)
 
 
@@ -74,12 +78,18 @@ class SimulatorManager:
         managed_match_id: str = "demo",
         leader_retry_seconds: float = 5.0,
         rng: random.Random | None = None,
+        ai_worker: AIWorker | None = None,
+        ai_commentary_enabled: bool = True,
+        has_viewers: Callable[[str], bool] | None = None,
     ) -> None:
         self._db = db
         self._broker = broker
         self.managed_match_id = managed_match_id
         self.leader_retry_seconds = leader_retry_seconds
         self._rng = rng
+        self._ai_worker = ai_worker
+        self._ai_commentary_enabled = ai_commentary_enabled
+        self._has_viewers = has_viewers
         self._stop_event = asyncio.Event()
         self._wake_events: dict[str, asyncio.Event] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -482,6 +492,20 @@ class SimulatorManager:
                             settled_at=settled.settled_at,
                         ),
                     )
+                if self._ai_worker is not None and self._ai_commentary_enabled:
+                    allow_llm = (
+                        self._has_viewers(match_id) if self._has_viewers is not None else True
+                    )
+                    self._ai_worker.enqueue_commentary(
+                        recorded.delivery,
+                        target_runs=target_runs,
+                        allow_llm=allow_llm,
+                    )
+                    if recorded.computed.innings_completed:
+                        self._ai_worker.enqueue_innings_summary(
+                            match_id=match_id,
+                            innings_id=recorded.delivery.innings_id,
+                        )
 
                 return SimulateResponse(
                     match_id=updated_match.id,

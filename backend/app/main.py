@@ -14,6 +14,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app.admin.router import router as admin_router
+from app.ai.provider import LLMOrchestrator
+from app.ai.router import router as ai_router
+from app.ai.worker import AIWorker
 from app.auth.router import router as auth_router
 from app.chat.moderation import TwoLayerChatModerator
 from app.chat.router import router as chat_router
@@ -58,6 +61,8 @@ def _create_lifespan(
     ws_hub: WebSocketHub,
     simulator: SimulatorManager,
     chat_moderator: TwoLayerChatModerator,
+    llm_orchestrator: LLMOrchestrator,
+    ai_worker: AIWorker,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -70,6 +75,8 @@ def _create_lifespan(
         app.state.ws_hub = ws_hub
         app.state.simulator = simulator
         app.state.chat_moderator = chat_moderator
+        app.state.llm_orchestrator = llm_orchestrator
+        app.state.ai_worker = ai_worker
         logger.info(
             "Starting %s v%s (environment=%s)",
             settings.app_name,
@@ -94,14 +101,16 @@ def _create_lifespan(
                 "Database not reachable at startup; /api/health/ready will report 503 "
                 "until PostgreSQL becomes available."
             )
+        ai_worker.start()
         if settings.demo_simulator_enabled:
             simulator.start(settings.demo_match_id)
         try:
             yield
         finally:
             await simulator.shutdown()
+            await ai_worker.shutdown()
             await db_manager.dispose()
-            logger.info("Shutdown complete; simulator stopped and database pool disposed.")
+            logger.info("Shutdown complete; simulator, AI worker, and database pool stopped.")
 
     return lifespan
 
@@ -129,10 +138,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         send_timeout_seconds=resolved_settings.ws_send_timeout_seconds,
         max_connections_per_ip=resolved_settings.ws_max_connections_per_ip,
     )
+    provider_order = tuple(
+        item.strip() for item in resolved_settings.ai_provider_order.split(",") if item.strip()
+    )
+    llm_orchestrator = LLMOrchestrator(
+        groq_api_key=resolved_settings.groq_api_key,
+        gemini_api_key=resolved_settings.gemini_api_key,
+        openrouter_api_key=resolved_settings.openrouter_api_key,
+        groq_model=resolved_settings.ai_groq_model,
+        gemini_model=resolved_settings.ai_gemini_model,
+        openrouter_model=resolved_settings.ai_openrouter_model,
+        provider_order=provider_order or ("groq", "gemini", "openrouter"),
+    )
+    ai_worker = AIWorker(
+        db=db_manager,
+        broker=broker,
+        orchestrator=llm_orchestrator,
+        max_queue_size=resolved_settings.ai_queue_size,
+        commentary_timeout_seconds=resolved_settings.ai_commentary_timeout_seconds,
+        summary_timeout_seconds=resolved_settings.ai_summary_timeout_seconds,
+    )
     simulator = SimulatorManager(
         db=db_manager,
         broker=broker,
         managed_match_id=resolved_settings.demo_match_id,
+        ai_worker=ai_worker,
+        ai_commentary_enabled=resolved_settings.ai_commentary_enabled,
+        has_viewers=lambda mid: ws_hub.active_connection_count(mid) > 0,
     )
     chat_moderator = TwoLayerChatModerator(
         provider=resolved_settings.chat_moderation_provider,
@@ -167,6 +199,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ws_hub,
             simulator,
             chat_moderator,
+            llm_orchestrator,
+            ai_worker,
         ),
     )
 
@@ -180,6 +214,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.ws_hub = ws_hub
     application.state.simulator = simulator
     application.state.chat_moderator = chat_moderator
+    application.state.llm_orchestrator = llm_orchestrator
+    application.state.ai_worker = ai_worker
 
     application.add_middleware(
         CORSMiddleware,
@@ -220,9 +256,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(realtime_router)
     application.include_router(predictions_router)
     application.include_router(chat_router)
+    application.include_router(ai_router)
 
     # Planned future vertical slices:
-    # application.include_router(ai_router)            # /api/matches/:id/ask
     # application.include_router(notifications_router) # /api/push/*
 
     return application

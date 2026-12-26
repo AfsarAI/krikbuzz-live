@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     chat_rate_limit: int = Field(default=5, ge=1, le=100)
     chat_rate_window_seconds: int = Field(default=10, ge=1, le=3600)
 
-    # M5 chat moderation & optional LLM provider keys (never hardcoded or logged)
+    # M5 chat moderation & M6 optional LLM provider keys (never hardcoded or logged)
     chat_moderation_provider: Literal["auto", "groq", "gemini", "none"] = "auto"
     chat_moderation_model: str = ""
     chat_moderation_timeout_seconds: float = Field(default=2.5, ge=0.2, le=15.0)
@@ -70,6 +70,20 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     gemini_api_key: str = ""
     openrouter_api_key: str = ""
+
+    # M6 AI commentary, Ask the Match, and G2 innings summaries
+    ai_commentary_enabled: bool = True
+    ai_provider_order: str = "groq,gemini,openrouter"
+    ai_groq_model: str = "openai/gpt-oss-20b"
+    ai_gemini_model: str = "gemini-2.5-flash-lite"
+    ai_openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
+    ai_queue_size: int = Field(default=200, ge=16, le=2000)
+    ai_commentary_timeout_seconds: float = Field(default=4.0, ge=0.5, le=15.0)
+    ai_ask_timeout_seconds: float = Field(default=5.0, ge=0.5, le=15.0)
+    ai_summary_timeout_seconds: float = Field(default=6.0, ge=0.5, le=20.0)
+    ask_anon_rate_limit: int = Field(default=10, ge=1, le=200)
+    ask_auth_rate_limit: int = Field(default=20, ge=1, le=500)
+    ask_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
 
     # Demo simulator & native WebSocket hub configuration
     demo_match_id: str = "demo"

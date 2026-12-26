@@ -105,7 +105,10 @@ class WebSocketHub:
         self.total_connections_accepted: int = 0
         self.total_frames_sent: int = 0
 
-    def active_connection_count(self) -> int:
+    def active_connection_count(self, match_id: str | None = None) -> int:
+        if match_id is not None:
+            room = self._rooms.get(match_id)
+            return len(room) if room is not None else 0
         return sum(len(room) for room in self._rooms.values())
 
     def can_accept_ip(self, client_ip: str) -> bool:
