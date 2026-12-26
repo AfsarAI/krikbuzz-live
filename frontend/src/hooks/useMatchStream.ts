@@ -4,6 +4,7 @@ import { buildWsUrl } from '../config/env'
 import type {
   BallEvent,
   BallsListResponse,
+  ChatMessage,
   PredictionScoredEvent,
   WsServerEvent,
 } from '../types/api'
@@ -17,10 +18,12 @@ export type StreamConnectionState =
   | 'error'
 
 const MAX_DISPLAY_BALLS = 240
+const MAX_DISPLAY_CHAT = 200
 const MAX_CATCHUP_FOLLOWUP_PASSES = 3
 
 interface UseMatchStreamResult {
   balls: BallEvent[]
+  chatMessages: ChatMessage[]
   lastSeenSeq: number
   connectionState: StreamConnectionState
   historyTruncated: boolean
@@ -50,6 +53,7 @@ function mergeBallsDescending(existing: BallEvent[], incoming: BallEvent[]): Bal
 interface StreamState {
   matchId: string
   balls: BallEvent[]
+  chatMessages: ChatMessage[]
   lastSeenSeq: number
   connectionState: StreamConnectionState
   historyTruncated: boolean
@@ -64,6 +68,7 @@ function emptyStreamState(matchId: string): StreamState {
   return {
     matchId,
     balls: [],
+    chatMessages: [],
     lastSeenSeq: 0,
     connectionState: 'connecting',
     historyTruncated: false,
@@ -328,6 +333,23 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
           return
         }
 
+        if (payload.type === 'chat') {
+          if (payload.match_id && payload.match_id !== matchId) {
+            return
+          }
+          if (payload.message.match_id && payload.message.match_id !== matchId) {
+            return
+          }
+          updateState((s) => {
+            if (s.chatMessages.some((m) => m.id === payload.message.id)) {
+              return s
+            }
+            const next = [...s.chatMessages, payload.message].slice(-MAX_DISPLAY_CHAT)
+            return { ...s, chatMessages: next }
+          })
+          return
+        }
+
         if (payload.type === 'ball') {
           if (hasSeenSeq(payload.seq)) {
             return
@@ -434,6 +456,7 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
 
   return {
     balls: current.balls,
+    chatMessages: current.chatMessages,
     lastSeenSeq: current.lastSeenSeq,
     connectionState: current.connectionState,
     historyTruncated: current.historyTruncated,

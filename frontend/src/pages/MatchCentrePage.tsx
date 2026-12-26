@@ -14,6 +14,7 @@ import {
 import { Link, useParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { fetchMatchDetail, fetchMatchScoreboard } from '../api/matches'
+import { ChatPanel } from '../components/match/ChatPanel'
 import { LeaderboardPanel } from '../components/match/LeaderboardPanel'
 import { PredictionsPanel } from '../components/match/PredictionsPanel'
 import { useAuth } from '../context/AuthContext'
@@ -673,18 +674,23 @@ export function MatchCentrePage() {
           <LeaderboardPanel match={match} connectionState={stream.connectionState} />
         )}
 
-        {(activeTab === 'chat' || activeTab === 'ask') && (
+        {activeTab === 'chat' && (
+          <ChatPanel
+            match={match}
+            connectionState={stream.connectionState}
+            liveMessages={stream.chatMessages}
+            syncVersion={stream.syncVersion}
+          />
+        )}
+
+        {activeTab === 'ask' && (
           <div className="empty-state">
             <span className="empty-icon" aria-hidden="true">
-              {activeTab === 'chat' && <MessageSquare size={22} />}
-              {activeTab === 'ask' && <Sparkles size={22} />}
+              <Sparkles size={22} />
             </span>
             <h2 className="empty-title">Planned for upcoming milestone</h2>
             <p className="empty-text">
-              {activeTab === 'chat' &&
-                'Realtime fan chat with 5 msg / 10s rate limit and AI moderation (HTTP 422) is scheduled for M5.'}
-              {activeTab === 'ask' &&
-                'Grounded Ask the Match Q&A and async AI ball commentary are scheduled for M6.'}
+              Grounded Ask the Match Q&amp;A and async AI ball commentary are scheduled for M6.
             </p>
             <Link to="/system" className="btn btn-secondary btn-sm">
               Check Backend Status
