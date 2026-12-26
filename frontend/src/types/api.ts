@@ -353,9 +353,38 @@ export interface PredictionScoredEvent {
   settled_at: string
 }
 
+export type ChatModerationStatus = 'approved' | 'rule_passed'
+
+export interface ChatMessage {
+  id: string
+  match_id: string
+  user_id: string | null
+  name: string
+  text: string
+  moderation_status: ChatModerationStatus
+  created_at: string
+}
+
+export interface ChatMessageCreateResponse {
+  message: ChatMessage
+}
+
+export interface ChatHistoryResponse {
+  messages: ChatMessage[]
+  next_cursor: string | null
+  has_more: boolean
+}
+
+export interface ChatWsEvent {
+  type: 'chat'
+  match_id: string
+  message: ChatMessage
+}
+
 export type WsServerEvent =
   | (BallEvent & { type: 'ball' })
   | PredictionScoredEvent
+  | ChatWsEvent
   | { type: 'replay_complete'; replayed_through_seq: number; history_truncated: boolean }
   | { type: 'cycle_started'; match_id: string; cycle: number; innings: number; seq: number }
   | { type: 'ping'; ts: string }

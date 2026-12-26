@@ -115,7 +115,7 @@ export function Layout() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span>Krikbuzz Live · Foundation + M1 Auth &amp; RBAC (India AI Open Round 2)</span>
+          <span>Krikbuzz Live · M1–M5 Live Local Build (India AI Open Round 2)</span>
           <div className="footer-links">
             <NavLink to="/ask">
               <Sparkles

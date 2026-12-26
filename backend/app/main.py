@@ -15,6 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.admin.router import router as admin_router
 from app.auth.router import router as auth_router
+from app.chat.moderation import TwoLayerChatModerator
+from app.chat.router import router as chat_router
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 from app.core.exceptions import register_exception_handlers
@@ -55,6 +57,7 @@ def _create_lifespan(
     broker: InMemoryBroker,
     ws_hub: WebSocketHub,
     simulator: SimulatorManager,
+    chat_moderator: TwoLayerChatModerator,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -66,6 +69,7 @@ def _create_lifespan(
         app.state.broker = broker
         app.state.ws_hub = ws_hub
         app.state.simulator = simulator
+        app.state.chat_moderator = chat_moderator
         logger.info(
             "Starting %s v%s (environment=%s)",
             settings.app_name,
@@ -130,6 +134,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         broker=broker,
         managed_match_id=resolved_settings.demo_match_id,
     )
+    chat_moderator = TwoLayerChatModerator(
+        provider=resolved_settings.chat_moderation_provider,
+        groq_api_key=resolved_settings.groq_api_key,
+        gemini_api_key=resolved_settings.gemini_api_key,
+        model=resolved_settings.chat_moderation_model,
+        timeout_seconds=resolved_settings.chat_moderation_timeout_seconds,
+        fail_closed=resolved_settings.chat_moderation_fail_closed,
+    )
 
     docs_url = "/docs" if resolved_settings.enable_docs else None
     redoc_url = "/redoc" if resolved_settings.enable_docs else None
@@ -154,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             broker,
             ws_hub,
             simulator,
+            chat_moderator,
         ),
     )
 
@@ -166,6 +179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.broker = broker
     application.state.ws_hub = ws_hub
     application.state.simulator = simulator
+    application.state.chat_moderator = chat_moderator
 
     application.add_middleware(
         CORSMiddleware,
@@ -205,9 +219,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(simulator_router)
     application.include_router(realtime_router)
     application.include_router(predictions_router)
+    application.include_router(chat_router)
 
     # Planned future vertical slices:
-    # application.include_router(chat_router)          # /api/matches/:id/chat
     # application.include_router(ai_router)            # /api/matches/:id/ask
     # application.include_router(notifications_router) # /api/push/*
 

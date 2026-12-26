@@ -59,6 +59,17 @@ class Settings(BaseSettings):
     auth_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
     predictions_rate_limit: int = Field(default=20, ge=1, le=1000)
     predictions_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
+    chat_rate_limit: int = Field(default=5, ge=1, le=100)
+    chat_rate_window_seconds: int = Field(default=10, ge=1, le=3600)
+
+    # M5 chat moderation & optional LLM provider keys (never hardcoded or logged)
+    chat_moderation_provider: Literal["auto", "groq", "gemini", "none"] = "auto"
+    chat_moderation_model: str = ""
+    chat_moderation_timeout_seconds: float = Field(default=2.5, ge=0.2, le=15.0)
+    chat_moderation_fail_closed: bool = False
+    groq_api_key: str = ""
+    gemini_api_key: str = ""
+    openrouter_api_key: str = ""
 
     # Demo simulator & native WebSocket hub configuration
     demo_match_id: str = "demo"

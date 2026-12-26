@@ -72,11 +72,11 @@ export const MODULE_ROADMAP: ModuleRoadmapItem[] = [
     id: 'chat',
     name: 'Realtime Fan Chat & Moderation',
     tier: 'M5 · 10 pts',
-    status: 'planned',
+    status: 'live',
     description:
-      'Match-scoped chat enforcing a 5 messages / 10s sliding window (HTTP 429) and two-layer moderation rejecting abuse with HTTP 422 before broadcast.',
-    endpoints: 'POST /api/matches/:id/chat',
-    route: '/chat',
+      'Match-scoped chat enforcing a 5 messages / 10s sliding window (HTTP 429 + Retry-After) and two-layer moderation rejecting abuse with HTTP 422 before persistence or broadcast.',
+    endpoints: 'POST /api/matches/:id/chat · GET /api/matches/:id/chat',
+    route: '/matches/demo',
   },
   {
     id: 'ai',
@@ -104,7 +104,7 @@ export const FEATURE_PREVIEWS = {
   predictions: {
     id: 'predictions',
     title: 'Over-Run Predictions',
-    tier: 'M4 · Live Locally (feat/predictions-leaderboard)',
+    tier: 'M4 · Merged on main (490ee9c)',
     description:
       'Before each over begins, authenticated fans predict total runs scored in that over (0-5, 6-10, or 11+). Predictions lock when the first delivery—legal or illegal—is persisted, and settle atomically when the over completes.',
     contract: [
@@ -130,7 +130,7 @@ export const FEATURE_PREVIEWS = {
   leaderboard: {
     id: 'leaderboard',
     title: 'Live Fan Leaderboard',
-    tier: 'M4 · Live Locally (feat/predictions-leaderboard)',
+    tier: 'M4 · Merged on main (490ee9c)',
     description:
       'Rankings are computed deterministically from persisted scored predictions: 10 points exact bucket, 3 points adjacent bucket, 0 otherwise. Zero PII is exposed publicly.',
     contract: [
@@ -148,7 +148,7 @@ export const FEATURE_PREVIEWS = {
   chat: {
     id: 'chat',
     title: 'Moderated Fan Chat',
-    tier: 'M5 · Planned Next Slice',
+    tier: 'M5 · Live Locally (feat/fan-chat-moderation)',
     description:
       'Real-time match chat enforcing server-side rate limiting and two-layer moderation before any message is stored or broadcast.',
     contract: [
@@ -157,15 +157,23 @@ export const FEATURE_PREVIEWS = {
         path: '/api/matches/:id/chat',
         auth: 'Bearer (fan / admin)',
         expected: '201 Created · 422 moderation block · 429 rate limit',
-        status: 'planned' as const,
+        status: 'live' as const,
         notes: 'Limit: 5 messages per 10 seconds sliding window. Body: { text }.',
+      },
+      {
+        method: 'GET' as const,
+        path: '/api/matches/:id/chat',
+        auth: 'Public read',
+        expected: '200 OK',
+        status: 'live' as const,
+        notes: 'Cursor-paginated visible message history (?before=&limit<=100).',
       },
       {
         method: 'WS' as const,
         path: '/ws?matchId=<id>&since=<seq>',
         auth: 'Public read',
         expected: '101 Switching Protocols',
-        status: 'planned' as const,
+        status: 'live' as const,
         notes: 'Broadcasts approved messages only with event type "chat".',
       },
     ],

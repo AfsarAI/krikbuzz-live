@@ -1,0 +1,150 @@
+# Production single-VM Docker Compose stack (Option A backend: OCI VM + DuckDNS + Caddy 2).
+# Usage:
+#   cp .env.prod.example .env.prod   # fill in real values (never commit .env.prod)
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# Security & reliability invariants:
+# - PostgreSQL and FastAPI expose NO host ports; only Caddy binds 80/443.
+# - `api` runs `--workers 1` with InMemoryBroker and trusts X-Forwarded-For ONLY
+#   from the internal `krikbuzz_internal` subnet (`172.28.0.0/24`).
+# - Required secrets fail fast via `:?` interpolation if omitted.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: krikbuzz-caddy
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN (e.g. krikbuzz-live-api.duckdns.org)}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for Let's Encrypt alerts}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      krikbuzz_internal:
+        ipv4_address: 172.28.0.10
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db:
+    image: postgres:16-alpine
+    container_name: krikbuzz-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-krikbuzz}
+      POSTGRES_USER: ${POSTGRES_USER:-krikbuzz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set strong POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./backups:/backups
+    networks:
+      krikbuzz_internal:
+        ipv4_address: 172.28.0.20
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-krikbuzz} -d $${POSTGRES_DB:-krikbuzz}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    mem_limit: ${DB_MEM_LIMIT:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: krikbuzz-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-Krikbuzz Live API}
+      ENVIRONMENT: production
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENABLE_DOCS: ${ENABLE_DOCS:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS to your HTTPS frontend origin}
+      FORWARDED_ALLOW_IPS: "172.28.0.10"
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:?Set strong POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-krikbuzz}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+      DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-5}
+      DB_ECHO: "false"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (openssl rand -hex 32)}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-1440}
+      ARGON2_MEMORY_COST_KIB: ${ARGON2_MEMORY_COST_KIB:-65536}
+      ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-2}
+      RATE_LIMIT_ENABLED: "true"
+      AUTH_SIGNUP_RATE_LIMIT: ${AUTH_SIGNUP_RATE_LIMIT:-10}
+      AUTH_LOGIN_RATE_LIMIT: ${AUTH_LOGIN_RATE_LIMIT:-15}
+      AUTH_RATE_WINDOW_SECONDS: ${AUTH_RATE_WINDOW_SECONDS:-60}
+      PREDICTIONS_RATE_LIMIT: ${PREDICTIONS_RATE_LIMIT:-20}
+      PREDICTIONS_RATE_WINDOW_SECONDS: ${PREDICTIONS_RATE_WINDOW_SECONDS:-60}
+      CHAT_RATE_LIMIT: ${CHAT_RATE_LIMIT:-5}
+      CHAT_RATE_WINDOW_SECONDS: ${CHAT_RATE_WINDOW_SECONDS:-10}
+      CHAT_MODERATION_PROVIDER: ${CHAT_MODERATION_PROVIDER:-auto}
+      CHAT_MODERATION_FAIL_CLOSED: ${CHAT_MODERATION_FAIL_CLOSED:-false}
+      CHAT_MODERATION_TIMEOUT_SECONDS: ${CHAT_MODERATION_TIMEOUT_SECONDS:-2.5}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DEMO_MATCH_ID: ${DEMO_MATCH_ID:-demo}
+      DEMO_SIMULATOR_ENABLED: ${DEMO_SIMULATOR_ENABLED:-true}
+      DEMO_SIMULATOR_INTERVAL_MS: ${DEMO_SIMULATOR_INTERVAL_MS:-3000}
+      DEMO_OVERS_PER_INNINGS: ${DEMO_OVERS_PER_INNINGS:-10}
+      WS_MAX_CONNECTIONS_PER_IP: ${WS_MAX_CONNECTIONS_PER_IP:-100}
+      # Redis Pub/Sub (G1) is not implemented yet; keep empty for single-instance mode.
+      REDIS_URL: ""
+    networks:
+      krikbuzz_internal:
+        ipv4_address: 172.28.0.30
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: ${API_MEM_LIMIT:-512m}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  krikbuzz_internal:
+    name: krikbuzz_internal
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  pg_data:
+    name: krikbuzz_pg_data
+  caddy_data:
+    name: krikbuzz_caddy_data
+  caddy_config:
+    name: krikbuzz_caddy_config

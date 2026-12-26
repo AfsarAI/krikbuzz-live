@@ -130,6 +130,32 @@ def build_prediction_scored_event(
     }
 
 
+def build_chat_event(
+    *,
+    message_id: object,
+    match_id: str,
+    user_id: object | None,
+    name: str,
+    text: str,
+    moderation_status: str,
+    created_at: datetime,
+) -> dict[str, Any]:
+    """Build the WebSocket `chat` event frame for approved messages only (zero email PII)."""
+    return {
+        "type": "chat",
+        "match_id": match_id,
+        "message": {
+            "id": str(message_id),
+            "match_id": match_id,
+            "user_id": str(user_id) if user_id is not None else None,
+            "name": name,
+            "text": text,
+            "moderation_status": moderation_status,
+            "created_at": _iso_utc(created_at),
+        },
+    }
+
+
 def build_ping_event() -> dict[str, Any]:
     return {
         "type": "ping",

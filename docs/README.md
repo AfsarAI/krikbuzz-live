@@ -3,10 +3,10 @@
 | Metadata | Value |
 |---|---|
 | **Status** | Draft (Awaiting Owner Review) |
-| **Last reviewed** | 2026-12-25 |
+| **Last reviewed** | 2026-12-26 |
 | **Competition** | India AI Open by AccioJob — Round 2 (Full Stack Developer · Build · Solo) |
 | **Project** | Krikbuzz Live (`demo` always-live cricket match centre with AI) |
-| **Phase** | Foundation (`8cc2704`), M1 Auth (`1a21354`), M2 Scoring (`ae707c9`), & M3 Simulator/WS Hub (`c191216`) merged on `main`; M4 Predictions & Leaderboard implemented & tested locally on `feat/predictions-leaderboard` (PR pending); M5–M6 & cloud deploy planned |
+| **Phase** | Foundation (`8cc2704`), M1 (`1a21354`), M2 (`ae707c9`), M3 (`c191216`), & M4 (`490ee9c`) merged on `main`; M5 Fan Chat & Moderation (`20261226_0005`), prod Compose/Caddy configs, backup/restore scripts, and GitHub Actions CI on `feat/fan-chat-moderation` (PR pending); M6 & live public deploy pending |
 | **Primary sources** | [PROBLEM_STATEMENT.md](../initial-doc/PROBLEM_STATEMENT.md), [ROUND_2_RULES_AND_BUILD_GUIDE.md](../initial-doc/ROUND_2_RULES_AND_BUILD_GUIDE.md) |
 | **Important unresolved decisions** | Submission deadline (26 vs 27 Dec), Oracle Cloud card availability, Primary LLM quota ceiling *(M4 implemented defaults: cumulative leaderboard w/ `?cycle=`, 1-indexed `over`)* |
 

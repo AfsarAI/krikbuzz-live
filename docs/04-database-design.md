@@ -2,8 +2,8 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Draft *(6 of 11 tables implemented through migration `20261225_0004`)* |
-| **Last reviewed** | 2026-12-25 |
+| **Status** | Draft *(7 of 11 tables implemented through migration `20261226_0005`)* |
+| **Last reviewed** | 2026-12-26 |
 | **Source-of-truth tier** | Tier 4 (Schema Design) enforcing Tier 1 (Official Contract & Scoring Rules) |
 | **Related documents** | [01-requirements-analysis.md](01-requirements-analysis.md), [05-api-specification.md](05-api-specification.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [07-ai-system-design.md](07-ai-system-design.md) |
 | **Open decisions** | Demo retention pruning policy (keep last 20,000 deliveries vs keep all on OCI 200 GB disk); M4 implemented defaults: cumulative leaderboard (`?cycle=` opt-in) and 1-indexed `over_number` |
@@ -397,21 +397,21 @@ erDiagram
   - `uq_over_settlements_innings_over`: `UNIQUE (innings_id, over_number)`
 - **Index:** `ix_over_settlements_match_settled`: `(match_id, settled_at DESC)`.
 
-### 3.7 `chat_messages`
-- **Purpose:** Persisted match-specific fan chat. Rejected/abusive messages (HTTP 422) are **never** broadcast and optionally not stored (or stored only with `is_visible=false` for moderation audit; default recommendation: **do not persist abusive plaintext beyond a short-lived redacted metric/log** to reduce privacy/abuse liability — keep `moderation_status = 'approved'` & `is_visible = true` for published rows, plus optional anonymized counter in `ai_usage_logs`!).
+### 3.7 `chat_messages` *(Implemented — Migration `20261226_0005`)*
+- **Purpose:** Persisted match-specific fan chat. Rejected/abusive messages (`HTTP 422 CHAT_MODERATION_BLOCKED`) are **never** persisted or broadcast; only anonymized category/provider metadata is logged.
 
 | Column | Type | Nullable | Default | Constraints / Notes |
 |---|---|---|---|---|
-| `id` | `UUID` | NO | `gen_random_uuid()` | `PK` |
+| `id` | `UUID` | NO | `gen_random_uuid()` | `PK (pk_chat_messages)` |
 | `match_id` | `VARCHAR(64)` | NO | — | `FK -> matches.id ON DELETE CASCADE` |
-| `user_id` | `UUID` | YES | `NULL` | `FK -> users.id ON DELETE SET NULL` (preserves chat thread on account delete!) |
-| `display_name_snapshot` | `VARCHAR(100)` | NO | — | Set to user's name at post time; overwritten to `"Deleted Fan"` on deletion |
-| `text` | `TEXT` | NO | — | `CHECK (char_length(text) BETWEEN 1 AND 500)` |
-| `moderation_status` | `VARCHAR(24)` | NO | `'approved'` | `CHECK (moderation_status IN ('approved','rule_passed'))` |
+| `user_id` | `UUID` | YES | `NULL` | `FK -> users.id ON DELETE SET NULL` (preserves chat thread on account delete) |
+| `display_name_snapshot` | `VARCHAR(100)` | NO | — | `ck_chat_messages_display_name_non_empty` (`char_length(btrim(...)) >= 1`); API masks author as `"Deleted Fan"` whenever `user_id IS NULL` |
+| `text` | `TEXT` | NO | — | `ck_chat_messages_text_length` (`BETWEEN 1 AND 500`) |
+| `moderation_status` | `VARCHAR(24)` | NO | `'rule_passed'` | `ck_chat_messages_moderation_status_valid` (`IN ('approved','rule_passed')`) — `'approved'` = LLM safeguard passed, `'rule_passed'` = deterministic Layer 1 passed |
 | `is_visible` | `BOOLEAN` | NO | `true` | Allows admin moderation hide later |
 | `created_at` | `TIMESTAMPTZ` | NO | `now()` | |
 
-- **Indexes:** `(match_id, created_at DESC, id DESC)` — cursor-based chat history pagination.
+- **Indexes:** `ix_chat_messages_match_created_id` on `(match_id, created_at, id)` (PostgreSQL backward B-tree scan supports `ORDER BY created_at DESC, id DESC` cursor pagination efficiently).
 
 ### 3.8 `push_subscriptions` (B2)
 - **Purpose:** Standard Web Push (RFC 8030) subscription records for wicket alerts.

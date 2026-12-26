@@ -5,16 +5,23 @@ export class ApiError extends Error {
   readonly status: number | null
   readonly code: string
   readonly details: unknown
+  readonly retryAfterSeconds: number | null
 
   constructor(
     message: string,
-    options: { status: number | null; code: string; details?: unknown },
+    options: {
+      status: number | null
+      code: string
+      details?: unknown
+      retryAfterSeconds?: number | null
+    },
   ) {
     super(message)
     this.name = 'ApiError'
     this.status = options.status
     this.code = options.code
     this.details = options.details ?? null
+    this.retryAfterSeconds = options.retryAfterSeconds ?? null
   }
 }
 
@@ -73,10 +80,15 @@ export async function apiRequest<T>(
           message = first.msg.replace(/^Value error,\s*/i, '')
         }
       }
+      const rawRetryAfter = response.headers.get('Retry-After')
+      const parsedRetryAfter = rawRetryAfter ? Number.parseInt(rawRetryAfter, 10) : NaN
       throw new ApiError(message, {
         status: response.status,
         code: envelope.error?.code ?? `HTTP_${response.status}`,
         details: envelope.error?.details ?? body,
+        retryAfterSeconds: Number.isFinite(parsedRetryAfter) && parsedRetryAfter > 0
+          ? parsedRetryAfter
+          : null,
       })
     }
 

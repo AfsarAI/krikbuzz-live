@@ -2,8 +2,8 @@
 
 | Metadata | Value |
 |---|---|
-| **Status** | Draft |
-| **Last reviewed** | 2026-12-25 |
+| **Status** | Draft *(Deployment templates ready: `deploy/Caddyfile`, `docker-compose.prod.yml`, `.env.prod.example`, `backend/scripts/backup_db.sh`, `restore_db.sh`; cloud VM provisioning blocked on owner credentials)* |
+| **Last reviewed** | 2026-12-26 |
 | **Source-of-truth tier** | Tier 3 (Verified Hosting Free-Tier Policies as of 2026-12-22) + Tier 4 (Operational Design) |
 | **Related documents** | [02-system-architecture.md](02-system-architecture.md), [03-technology-stack-and-decisions.md](03-technology-stack-and-decisions.md), [06-websocket-and-realtime-design.md](06-websocket-and-realtime-design.md), [10-security-design.md](10-security-design.md) |
 | **Open decisions** | Confirm Oracle Cloud account & card-verification availability; confirm Option A (CF Pages + OCI VM) vs Option C (Single OCI VM); confirm domain strategy (DuckDNS vs owned domain) |

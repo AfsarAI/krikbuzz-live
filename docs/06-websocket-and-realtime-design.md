@@ -84,7 +84,7 @@ All server → client frames are UTF-8 JSON with a mandatory `"type"` field.
 |---|---|---|
 | `replay_complete` | `{ "type": "replay_complete", "replayed_through_seq": 14, "history_truncated": false }` | Signals client switched from replay → live |
 | `commentary` | `{ "type": "commentary", "seq": 11, "commentary": "...", "commentary_status": "ready", "commentary_source": "llm" }` | Non-blocking patch after LLM/cache/fallback completes |
-| `chat` | `{ "type": "chat", "message": { "id", "user_id", "name", "text", "created_at" } }` | Approved messages only |
+| `chat` | `{ "type": "chat", "match_id": "...", "message": { "id", "match_id", "user_id", "name", "text", "moderation_status", "created_at" } }` | *(Implemented — M5)* Approved/`rule_passed` messages only; published post-commit, zero email PII |
 | `prediction_scored` | 11-field cache-invalidation envelope (see §3.3 below; zero PII / no `user_id`) | Published post-commit after `ball` when an over settles |
 | `innings_summary` | `{ "type": "innings_summary", "cycle": 1, "innings": 1, "highlights": [...], "source": "llm" }` | G2 3-highlight recap *(planned)* |
 | `cycle_started` | `{ "type": "cycle_started", "cycle": 2, "innings": 1, "seq": 125 }` | Signals `demo` looped cleanly while `seq` keeps rising |
