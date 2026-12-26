@@ -50,6 +50,29 @@ _EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 _PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d\s\-()]{8,}\d)(?!\w)")
 _SPACED_LETTERS_RE = re.compile(r"\b(?:[a-z]\s+){2,}[a-z]\b")
 
+_CONFUSABLES_MAP = str.maketrans(
+    {
+        # Common Cyrillic & Greek lookalikes that bypass Unicode NFKC/NFKD folding.
+        "\u0430": "a",  # Cyrillic а
+        "\u0435": "e",  # Cyrillic е
+        "\u043e": "o",  # Cyrillic о
+        "\u0440": "p",  # Cyrillic р
+        "\u0441": "c",  # Cyrillic с
+        "\u0443": "y",  # Cyrillic у
+        "\u0445": "x",  # Cyrillic х
+        "\u0456": "i",  # Cyrillic і
+        "\u0455": "s",  # Cyrillic ѕ
+        "\u04bb": "h",  # Cyrillic һ
+        "\u03b1": "a",  # Greek α
+        "\u03b5": "e",  # Greek ε
+        "\u03bf": "o",  # Greek ο
+        "\u03c1": "p",  # Greek ρ
+        "\u03c5": "u",  # Greek υ
+        "\u03ba": "k",  # Greek κ
+        "\u03b9": "i",  # Greek ι
+    }
+)
+
 _LEET_MAP = str.maketrans(
     {
         "@": "a",
@@ -203,7 +226,7 @@ def normalize_for_moderation(text: str) -> tuple[str, str]:
     decomposed = "".join(
         ch for ch in unicodedata.normalize("NFKD", stripped) if not unicodedata.combining(ch)
     )
-    lowered = decomposed.lower().translate(_LEET_MAP)
+    lowered = decomposed.lower().translate(_CONFUSABLES_MAP).translate(_LEET_MAP)
     spaced = _MULTI_SPACE_RE.sub(" ", lowered).strip()
     # Collapse obfuscated single-letter spacing (e.g., "f u c k" -> "fuck").
     de_spaced = _SPACED_LETTERS_RE.sub(lambda m: m.group(0).replace(" ", ""), spaced)

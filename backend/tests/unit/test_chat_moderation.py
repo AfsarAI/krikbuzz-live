@@ -44,6 +44,9 @@ BLOCKED_FIXTURES = [
     ("reach me at leak.person@example.com", "doxxing"),
     ("call me on +91 98765 43210", "doxxing"),
     ("aaaaaaaaaaaaaaaaaaaa", "spam"),
+    ("f\u03c5ck off", "profanity"),
+    ("\u0430sshole ref", "profanity"),
+    ("b\u0456tch", "profanity"),
     ("https://a.test https://b.test https://c.test", "spam"),
 ]
 
@@ -154,16 +157,36 @@ async def test_llm_adapter_groq_approve_block_and_zero_pii_prompt() -> None:
     assert len(captured_bodies) == before
 
 
+@pytest.mark.parametrize(
+    "failure_mode",
+    ["timeout", "quota_429", "unavailable_503", "connect_error", "bad_json", "missing_field"],
+)
 @pytest.mark.asyncio
-async def test_llm_adapter_fail_open_vs_fail_closed() -> None:
-    def failing_handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(429, json={"error": {"message": "rate limited"}})
+async def test_llm_adapter_failure_modes_fail_open_and_fail_closed(failure_mode: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if failure_mode == "timeout":
+            raise httpx.ReadTimeout("simulated timeout", request=request)
+        if failure_mode == "connect_error":
+            raise httpx.ConnectError("simulated outage", request=request)
+        if failure_mode == "quota_429":
+            return httpx.Response(429, json={"error": {"message": "rate limited"}})
+        if failure_mode == "unavailable_503":
+            return httpx.Response(503, json={"error": {"message": "service unavailable"}})
+        if failure_mode == "bad_json":
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "not valid json"}}]},
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps({"category": "none"})}}]},
+        )
 
     fail_open = TwoLayerChatModerator(
-        provider="gemini",
-        gemini_api_key="test-key-never-real",
+        provider="groq",
+        groq_api_key="test-key-never-real",
         fail_closed=False,
-        transport=httpx.MockTransport(failing_handler),
+        transport=httpx.MockTransport(handler),
     )
     verdict = await fail_open.classify("What a boundary!")
     assert verdict.allowed is True
@@ -171,10 +194,10 @@ async def test_llm_adapter_fail_open_vs_fail_closed() -> None:
     assert verdict.provider == "deterministic_fallback"
 
     fail_closed = TwoLayerChatModerator(
-        provider="gemini",
-        gemini_api_key="test-key-never-real",
+        provider="groq",
+        groq_api_key="test-key-never-real",
         fail_closed=True,
-        transport=httpx.MockTransport(failing_handler),
+        transport=httpx.MockTransport(handler),
     )
     with pytest.raises(AppError) as exc_info:
         await fail_closed.classify("What a boundary!")
@@ -183,19 +206,17 @@ async def test_llm_adapter_fail_open_vs_fail_closed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_llm_adapter_handles_malformed_json_safely() -> None:
-    def bad_json_handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={"choices": [{"message": {"content": "not valid json"}}]},
-        )
+async def test_llm_adapter_gemini_unavailable_and_invalid_shape() -> None:
+    def bad_shape(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": []})
 
     mod = TwoLayerChatModerator(
-        provider="groq",
-        groq_api_key="test-key-never-real",
+        provider="gemini",
+        gemini_api_key="test-key-never-real",
         fail_closed=True,
-        transport=httpx.MockTransport(bad_json_handler),
+        transport=httpx.MockTransport(bad_shape),
     )
     with pytest.raises(AppError) as exc_info:
-        await mod.classify("Nice shot")
+        await mod.classify("Great running between the wickets!")
     assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "MODERATION_UNAVAILABLE"
