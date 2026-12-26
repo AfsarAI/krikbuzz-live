@@ -1,0 +1,47 @@
+# Krikbuzz Live — Production Caddy 2 reverse proxy (HTTPS + WSS).
+# Required env:
+#   API_DOMAIN   e.g. krikbuzz-live-api.duckdns.org
+#   ACME_EMAIL   email for Let's Encrypt expiry notifications
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# Security headers for REST responses (CORS is enforced by FastAPI).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# Redact query parameters (such as optional WS ?token=...) from access logs.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token REDACTED
+				}
+			}
+		}
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	# Caddy natively upgrades HTTP/1.1 WebSockets (/ws) and sets X-Forwarded-For/Proto.
+	reverse_proxy api:8000 {
+		flush_interval -1
+		transport http {
+			keepalive 90s
+			keepalive_idle_conns 64
+		}
+	}
+}
