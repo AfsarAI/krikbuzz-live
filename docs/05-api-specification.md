@@ -283,20 +283,21 @@ Every path, HTTP method, query parameter, request field, and response field mand
 
 ---
 
-### 3.8 `POST /api/matches/:id/chat`
-- **Auth:** Bearer required (`fan` or `admin`). Unauth → `401`.
-- **Request Body:**
+### 3.8 `POST /api/matches/:id/chat` & `GET /api/matches/:id/chat` *(Implemented — M5)*
+- **Auth:** `POST` requires Bearer (`fan` or `admin`; unauth → `401`). `GET` is public.
+- **`POST /api/matches/{match_id}/chat` Request Body:**
 ```json
 {
   "text": "What a yorker by Bumrah!"
 }
 ```
-- **Processing Order (Strict!):**
-  1. Validate non-empty trimmed `text`, length `1..500` (`422` if blank/oversize).
-  2. Enforce **sliding-window rate limit: max 5 requests per 10 seconds per `(user_id, match_id)`**. Exceeded → `429 Too Many Requests` with `Retry-After: <seconds>` header. *(Counts attempts before moderation so abusers cannot burn LLM quota!)*
-  3. Run **Moderation Pipeline** (deterministic profanity/slur filter → LLM safeguard classifier with 2.5s timeout → fail-safe rule check if LLM down). If abusive → return **`422 Unprocessable Entity`** (`code: "CHAT_MODERATION_BLOCKED"`), do **not** save visible message, do **not** broadcast!
-  4. Persist approved row in `chat_messages`.
-  5. Publish WS event `{ "type": "chat", "message": { ... } }` to match room.
+- **Processing Order (Strict — zero DB connection held during LLM call!):**
+  1. Validate non-empty trimmed `text`, length `1..500`, no control chars (`422` if invalid).
+  2. Enforce **sliding-window rate limit: max `5` requests per `10` seconds per `(user_id, match_id)`**. Exceeded → `429 RATE_LIMITED` with `Retry-After: <seconds>` header. *(Counts attempts before moderation so abusers cannot burn LLM quota!)*
+  3. Confirm `match_id` exists (`404 MATCH_NOT_FOUND`).
+  4. Run **Two-Layer Moderation Pipeline** (Layer 1 deterministic normalization/rules → optional Layer 2 Groq/Gemini safeguard with `2.5s` timeout; `CHAT_MODERATION_FAIL_CLOSED` controls `503` vs Layer 1 fallback). If abusive → return **`422 CHAT_MODERATION_BLOCKED`**, do **not** persist, do **not** broadcast!
+  5. Persist approved row in `chat_messages` (`moderation_status`: `"approved"` = LLM passed, `"rule_passed"` = Layer 1 deterministic passed).
+  6. Publish WS event `{ "type": "chat", "match_id": "...", "message": { ... } }` strictly **post-commit**.
 - **Response `201 Created`:**
 ```json
 {
@@ -306,11 +307,13 @@ Every path, HTTP method, query parameter, request field, and response field mand
     "user_id": "b6c0e4f2-...",
     "name": "Rohit Sharma",
     "text": "What a yorker by Bumrah!",
-    "created_at": "2026-12-22T14:32:18Z"
+    "moderation_status": "rule_passed",
+    "created_at": "2026-12-26T04:15:00Z"
   }
 }
 ```
-- **Errors:** `401`, `404`, `422` (validation or **moderation rejection**), `429` (rate limit).
+- **Errors:** `401`, `404`, `422` (`VALIDATION_ERROR` or **`CHAT_MODERATION_BLOCKED`**), `429` (`RATE_LIMITED` + `Retry-After`), `503` (`MODERATION_UNAVAILABLE` when `CHAT_MODERATION_FAIL_CLOSED=true`).
+- **`GET /api/matches/{match_id}/chat?before=<cursor>&limit=<1..100>` (`200 OK`, Public):** Returns `{ "messages": [...], "next_cursor": "..." | null, "has_more": bool }` ordered chronologically ascending; deleted authors (`user_id IS NULL`) serialize as `"Deleted Fan"`. Bad cursor → `422 INVALID_CURSOR`.
 
 ---
 

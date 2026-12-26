@@ -9,13 +9,13 @@
 A real-time, mobile-first cricket match centre powered by WebSockets and AI, engineered for **India AI Open Round 2** *(Full Stack Developer · Build · Solo)*.
 
 <p>
-  <img src="https://img.shields.io/badge/Status-M4_Predictions_%26_Leaderboard-10b981?style=flat-square" alt="Status: M4 Predictions and Leaderboard" />
+  <img src="https://img.shields.io/badge/Status-M5_Fan_Chat_%26_Moderation-10b981?style=flat-square" alt="Status: M5 Fan Chat and Moderation" />
   <img src="https://img.shields.io/badge/India_AI_Open-Round_2_Build-10b981?style=flat-square" alt="Competition: India AI Open Round 2" />
   <img src="https://img.shields.io/badge/Frontend-React_19_%2B_Vite_%2B_TS-0ea5e9?style=flat-square" alt="Frontend: React 19, Vite, TypeScript" />
   <img src="https://img.shields.io/badge/Backend-FastAPI_%2B_Python_3.12-0ea5e9?style=flat-square" alt="Backend: FastAPI, Python 3.12" />
   <img src="https://img.shields.io/badge/Data-PostgreSQL_16_(Alembic)-0ea5e9?style=flat-square" alt="Database: PostgreSQL 16 and Alembic" />
   <img src="https://img.shields.io/badge/Auth-Argon2id_%2B_PyJWT_HS256-10b981?style=flat-square" alt="Auth: Argon2id and PyJWT HS256" />
-  <img src="https://img.shields.io/badge/M5--M6-Planned-f59e0b?style=flat-square" alt="M5 through M6: Planned" />
+  <img src="https://img.shields.io/badge/M6_%26_Deploy-Pending-f59e0b?style=flat-square" alt="M6 and Cloud Deploy: Pending" />
 </p>
 
 <p>
@@ -33,11 +33,11 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
 
 ---
 
-> **Current Phase — M1–M3 Merged (`main` @ `c191216`) + M4 Predictions & Leaderboard (`feat/predictions-leaderboard`, PR pending)**
+> **Current Phase — M1–M4 Merged (`main` @ `490ee9c`) + M5 Fan Chat, CI & Ops (`feat/fan-chat-moderation`, PR #6 pending)**
 >
-> Foundation (PR #1, `8cc2704`), **M1 Auth & Users DB** (PR #2, `1a21354`), **M2 Scoring Engine** (PR #3, `ae707c9`), and **M3 Live Simulator & WebSocket Hub** (PR #4, `c191216`) are merged on `main`. This branch implements **M4**: `predictions` + `over_settlements` migration (`20261225_0004`, 11-table total schema), `backend/app/predictions/` (`FOR SHARE` lock check, atomic `ON CONFLICT DO NOTHING` settlement, `20/60s` per-`user_id` limit, zero-PII leaderboard), 11-field `prediction_scored` WS cache-invalidation event, `PredictionsPanel` / `LeaderboardPanel` UI, and `backend/scripts/m4_benchmark.py`.
+> Foundation (PR #1, `8cc2704`), **M1 Auth & Users DB** (PR #2, `1a21354`), **M2 Scoring Engine** (PR #3, `ae707c9`), **M3 Live Simulator & WebSocket Hub** (PR #4, `c191216`), and **M4 Predictions & Leaderboard** (PR #5, `490ee9c`, incl. `3e6009f` SQL/R-14 hardening) are merged on `main`. This branch implements **M5** (`chat_messages` migration `20261226_0005`, `7 of 11` tables live, `5 / 10s` `429` + `Retry-After`, 2-layer `422` moderation, WS `chat` event, `ChatPanel` UI), production Caddy/Compose templates (`deploy/Caddyfile`, `docker-compose.prod.yml`, `.env.prod.example`), verified PostgreSQL backup/restore scripts, and `.github/workflows/ci.yml`.
 >
-> Moderated fan chat (`M5`), AI commentary/Q&A (`M6`), PWA offline cache (`B1`), Web Push (`B2`), Redis Pub/Sub (`G1`), GitHub Actions CI, Playwright CI, and public cloud deployment (`https://` / `wss://`) remain **planned and not yet implemented**. See [Current Project Status](#current-project-status).
+> AI commentary/Q&A (`M6`), live external LLM moderation key verification, PWA offline cache (`B1`), Web Push (`B2`), Redis Pub/Sub (`G1`), automated Playwright CI, and public cloud deployment (`https://` / `wss://`, **blocked on owner cloud credentials**) remain pending. See [Current Project Status](#current-project-status).
 
 ---
 
@@ -65,13 +65,13 @@ Status distinguishes **Implemented** slices from **Planned** features not yet bu
 | 2 | **Ball-by-ball commentary feed** | M2 / M3 / M6(a) | Ordered delivery log with batter, bowler, extras, wickets, running score, and filter pills (`All`, `4s/6s`, `Wickets`, `Extras`) | Implemented & Merged *(AI Commentary M6a Planned)* |
 | 3 | **WebSocket-powered live updates** | M3 | Native `/ws?matchId=<id>&since=<seq>` JSON fan-out targeting `< 1s` latency across 50+ concurrent clients | Implemented & Merged *(50 WS max `29.71 ms` loopback)* |
 | 4 | **Gap-free reconnection & replay** | M3 | Persist-before-broadcast with monotonic `seq`, `since=<seq>` catch-up, FIFO chunk-drain, and client gap self-healing | Implemented & Merged *(Cloud `wss://` Pending)* |
-| 5 | **Over-run predictions** | M4 | Predict `0-5`, `6-10`, or `11+` before ball 1 (incl. `wide`/`no_ball`); `FOR SHARE` lock + `UNIQUE` constraint; atomic `10` / `3` / `0` settlement | Implemented Locally (`feat/predictions-leaderboard`) |
-| 6 | **Live fan leaderboard** | M4 | Deterministic SQL ranking (`points`, exact hits, adjacent hits, earliest exact timestamp, `user_id`), zero PII, optional `?cycle=` | Implemented Locally (`feat/predictions-leaderboard`) |
-| 7 | **Realtime fan chat** | M5 | Persistent per-match chat broadcast over WebSocket with server-enforced `5 messages / 10s` sliding-window limit (`HTTP 429`) | Planned |
-| 8 | **AI-powered chat moderation** | M5 | Two-layer pipeline (deterministic filter + LLM safeguard) blocking abuse with `HTTP 422` before persistence or broadcast | Planned |
+| 5 | **Over-run predictions** | M4 | Predict `0-5`, `6-10`, or `11+` before ball 1 (incl. `wide`/`no_ball`); `FOR SHARE` lock + `UNIQUE` constraint; atomic `10` / `3` / `0` settlement | Implemented & Merged (`490ee9c`) |
+| 6 | **Live fan leaderboard** | M4 | Deterministic SQL ranking (`points`, exact hits, adjacent hits, earliest exact timestamp, `user_id`), zero PII, optional `?cycle=` | Implemented & Merged (`490ee9c`) |
+| 7 | **Realtime fan chat** | M5 | Persistent per-match chat broadcast over WebSocket with server-enforced `5 messages / 10s` sliding-window limit (`HTTP 429` + `Retry-After`) | Implemented Locally (`feat/fan-chat-moderation`) |
+| 8 | **AI-powered chat moderation** | M5 | Two-layer pipeline (deterministic filter + LLM safeguard) blocking abuse with `HTTP 422` before persistence or broadcast | Implemented Locally *(Live LLM Key Pending)* |
 | 9 | **AI-generated ball commentary** | M6(a) | One grounded line per ball generated asynchronously via bounded `asyncio.Queue` — never blocks score updates | Planned |
 | 10 | **Grounded *Ask the Match*** | M6(b) | Four-stage SQL fact retrieval + constrained LLM phrasing + numeric verifier + explicit refusal for unsupported queries | Planned |
-| 11 | **Mobile-first responsive UI** | M7 | Single React PWA (`360px` mobile bottom tabs + `≥1024px` desktop grid), loading/empty/error/reconnect states, ARIA & keyboard support | In Progress *(M3 + M4 Tabs Built; Chat/Ask/PWA Pending)* |
+| 11 | **Mobile-first responsive UI** | M7 | Single React PWA (`360px` mobile bottom tabs + `≥1024px` desktop grid), loading/empty/error/reconnect states, ARIA & keyboard support | In Progress *(M3 + M4 + M5 Tabs Built; Ask/PWA Pending)* |
 | 12 | **PWA & offline scoreboard** | Bonus (B1) | `vite-plugin-pwa` (`injectManifest`) + Workbox + IndexedDB snapshot displaying last saved score with an honest offline banner | Planned |
 | 13 | **Wicket push notifications** | Bonus (B2) | Standards-based Web Push (RFC 8030 + VAPID via `pywebpush`) with SSRF endpoint allowlist and `404`/`410` auto-pruning | Planned |
 
@@ -98,15 +98,15 @@ Status distinguishes **Implemented** slices from **Planned** features not yet bu
 | **Frontend** | React 19, Vite 8, TypeScript, Vanilla CSS design tokens, `lucide-react` | Fast SPA build, dark stadium palette, live Match Centre & Admin Simulator UI *(Implemented)* |
 | **State & Routing** | React Router 7, TanStack Query 5; Zustand *(Optional / Planned)* | REST caching + `useMatchStream` native WS hook live *(Implemented)* |
 | **PWA & Offline** | `vite-plugin-pwa` (`injectManifest`), Workbox 7.4.1, IndexedDB (`idb`) | Custom `push` / `notificationclick` service worker + offline scoreboard snapshot *(Planned)* |
-| **Backend** | Python 3.12, FastAPI, Uvicorn, Pydantic v2, `uv` | Typed REST contracts, native async support, structured JSON logging *(Implemented)* |
-| **ORM & Migrations** | SQLAlchemy 2.0 (async / `asyncpg`), Alembic | Explicit `Mapped[T]` typing, deterministic naming conventions, revisions `0001`–`0004` *(Implemented)* |
+| **Backend** | Python 3.12, FastAPI, Uvicorn, Pydantic v2, `httpx`, `uv` | Typed REST contracts, native async support, runtime `httpx` for LLM moderation adapter, structured JSON logging *(Implemented)* |
+| **ORM & Migrations** | SQLAlchemy 2.0 (async / `asyncpg`), Alembic | Explicit `Mapped[T]` typing, deterministic naming conventions, revisions `0001`–`0005` *(Implemented)* |
 | **Database** | PostgreSQL 16 (`postgres:16-alpine` in Docker Compose) | Real ACID DB wired via `DATABASE_URL`, row locks (`FOR UPDATE`/`FOR SHARE`) & advisory locks *(Implemented)* |
 | **Realtime & Scale-Out** | Native FastAPI WebSockets (`Starlette` / RFC 6455); **Redis 7 / Valkey** *(optional G1)* | Exact raw JSON `/ws?matchId=<id>&since=<seq>` + FIFO chunk-drain replay & `prediction_scored` *(Implemented)* |
 | **Auth & Security** | `pwdlib[argon2]` (`0.4.2`, Argon2id), `PyJWT` (`2.15.1`, `HS256` pinned), `email-validator` | Official FastAPI security stack; semaphore-bounded hashing + in-process rate limiting *(Implemented)* |
 | **AI Layer** | Provider-agnostic `LLMProvider` adapter: Groq → Gemini Flash-Lite → OpenRouter / CF AI → templates | Decoupled from vendor SDKs; resilient to free-tier 429s and outages *(Planned)* |
 | **Push Notifications** | `pywebpush` + VAPID (RFC 8030) | Zero-cost standards-based browser push without FCM account lock-in *(Planned)* |
-| **Infrastructure** | Docker, Docker Compose *(Implemented locally)*; Caddy 2, CF Pages + OCI VM *(Planned)* | Local `db` + `api` containers live with auto-seeded ticking `demo` match; public hosting pending |
-| **Testing & Lint** | Pytest, `pytest-asyncio`, HTTPX, `uvicorn`+`websockets`, Ruff, ESLint, `tsc`, `ws_load_test.py`, `m4_benchmark.py` *(Implemented)*; Vitest, Playwright CI *(Planned)* | M4 gate: `133/133` passed (`17.17s`, `0` warnings), Ruff `74` files clean, frontend checks `0` errors |
+| **Infrastructure** | Docker Compose *(Live locally)*; `deploy/Caddyfile`, `docker-compose.prod.yml`, backup/restore scripts, `.github/workflows/ci.yml` *(Templates/CI Ready)* | Local `db` + `api` healthy at `20261226_0005`; cloud VM provisioning blocked on credentials |
+| **Testing & Lint** | Pytest, `pytest-asyncio`, HTTPX, `uvicorn`+`websockets`, Ruff, ESLint, `tsc`, `ws_load_test.py`, `m4_benchmark.py` *(Implemented)*; Playwright CI *(Planned)* | M5 gate: `166/166` passed (`19.43s`, `0` warnings), Ruff clean, frontend checks `0` errors |
 
 ---
 
@@ -189,7 +189,7 @@ flowchart LR
 | **WebSocket Hub (`realtime/`)** | Anonymous-friendly `/ws` room fan-out, pre-serialized broadcast into bounded per-client queues (`128`), heartbeats, slow-client eviction (`4008`) |
 | **AI Orchestrator (`ai/`)** | Bounded `asyncio.Queue` commentary worker, cache + budget tracker, 4-stage Ask grounding verifier, moderation adapter, G2 summary generator |
 | **Web Push Dispatcher (`notifications/`)** | VAPID config, SSRF-validated subscription CRUD, async wicket notification fan-out, automatic `404`/`410` endpoint pruning |
-| **PostgreSQL 16/17** | Single source of truth for all 11 tables (incl. `over_settlements`), monotonic `matches.current_seq`, prediction uniqueness, replay history, and Ask aggregations |
+| **PostgreSQL 16/17** | Single source of truth for all 11 tables (`7 of 11` live through `chat_messages`), monotonic `matches.current_seq`, prediction uniqueness, replay history, and Ask aggregations |
 | **Redis 7 / Valkey** *(optional G1)* | At-most-once Pub/Sub fan-out across 2+ API instances and distributed rate limiting in multi-instance mode |
 
 *Why not microservices, Kafka, or Kubernetes?* A solo build window, ₹0 hosting budget, and 50–500 concurrent client target make a modular monolith far simpler, cheaper, and easier to reason about during the 20-minute AI walkthrough — while clean domain slices preserve future extraction boundaries.
@@ -300,7 +300,7 @@ To stay live at ₹0 without breaking during evaluation, the `LLMProvider` orche
 
 ## Database Overview
 
-Eleven normalized PostgreSQL tables (zero redundant `leaderboard` table — derived via indexed SQL aggregation; `over_settlements` added in M4 migration `20261225_0004` as the durable single-row idempotency marker). Detailed column definitions, constraints, canonical SQL queries, and retention math live in [`docs/04-database-design.md`](docs/04-database-design.md).
+Eleven normalized PostgreSQL tables (**7 of 11 implemented** through migration `20261226_0005`, zero redundant `leaderboard` table — derived via indexed SQL aggregation; `over_settlements` added in M4 `20261225_0004` and `chat_messages` added in M5 `20261226_0005`). Detailed column definitions, constraints, canonical SQL queries, and retention math live in [`docs/04-database-design.md`](docs/04-database-design.md).
 
 ```mermaid
 erDiagram
@@ -416,7 +416,11 @@ krikbuzz-live/
 ├── README.md                          # [Exists] Project overview, setup & status
 ├── .gitignore                         # [Exists] Ignores secrets, .venv, node_modules, dist, dumps
 ├── .env.example                       # [Exists] Placeholder environment variables template
+├── .env.prod.example                  # [Exists] Production environment variables template (no secrets)
+├── .github/workflows/ci.yml           # [Exists] Backend (PG16/Ruff/Alembic/Pytest), frontend & ops CI
+├── deploy/Caddyfile                   # [Exists] Caddy 2 auto-TLS/WSS reverse proxy + token= redaction
 ├── docker-compose.yml                 # [Exists] Local PostgreSQL 16 + FastAPI containers
+├── docker-compose.prod.yml            # [Exists] Hardened prod Compose (internal DB/API, log rotation, fail-fast secrets)
 ├── Makefile                           # [Exists] Common dev, migration, lint, test & build targets
 ├── initial-doc/                       # [Exists] Untouched official competition source docs
 │   ├── PROBLEM_STATEMENT.md
@@ -432,21 +436,24 @@ krikbuzz-live/
 │   │   ├── bootstrap_admin.py         # Secure CLI admin provisioning (env / getpass)
 │   │   ├── seed_demo.py               # Idempotent canonical `demo` T10 match seeding
 │   │   ├── ws_load_test.py            # Async 50-client WS latency & gap/duplicate harness
-│   │   └── m4_benchmark.py            # M4 concurrent POST, lock-boundary, settlement, leaderboard & WS benchmark
-│   ├── alembic.ini & alembic/         # Async runner + 0001..0004 (users, matches/innings/deliveries, predictions/over_settlements)
+│   │   ├── m4_benchmark.py            # M4 concurrent POST, lock-boundary, settlement, leaderboard & WS benchmark
+│   │   ├── backup_db.sh               # Compressed pg_dump -Fc backup script (7-day retention)
+│   │   └── restore_db.sh              # Safe pg_restore verification script
+│   ├── alembic.ini & alembic/         # Async runner + 0001..0005 (users, matches/innings/deliveries, predictions/over_settlements, chat_messages)
 │   ├── app/
-│   │   ├── main.py                    # App factory, CORS, request-ID middleware, broker/hub/simulator lifespan
-│   │   ├── models.py                  # Central ORM model registry (Base, User, Match, Innings, Delivery, Prediction, OverSettlement)
+│   │   ├── main.py                    # App factory, CORS, request-ID middleware, broker/hub/simulator/moderator lifespan
+│   │   ├── models.py                  # Central ORM model registry (7 implemented tables)
 │   │   ├── core/                      # config, database, dependencies, exceptions, logging, security, rate_limit
 │   │   ├── health/                    # GET /api/health & GET /api/health/ready (with live simulator status)
 │   │   ├── auth/                      # User model, schemas, service, RBAC deps, /api/auth/*
 │   │   ├── admin/                     # GET /api/admin/status (require_admin + live sim/WS counts)
 │   │   ├── matches/                   # Match/Innings/Delivery models, pure scoring.py, service.py, /api/matches/*
 │   │   ├── simulator/                 # roster, generator, advisory lock, SimulatorManager, POST /simulate
-│   │   ├── realtime/                  # events (incl. prediction_scored), EventBroker/InMemoryBroker, WebSocketHub, /ws router
+│   │   ├── realtime/                  # events (ball, prediction_scored, chat), EventBroker/InMemoryBroker, WebSocketHub, /ws router
 │   │   ├── predictions/               # Prediction/OverSettlement models, scoring.py, FOR SHARE service, /predictions & /leaderboard
-│   │   └── (chat, ai, notifications) [Planned]
-│   └── tests/                         # [Exists] unit/, contract/, integration/ Pytest suites (76 M3 + 57 M4 = 133 tests)
+│   │   ├── chat/                      # ChatMessage model, 2-layer moderation (deterministic + LLM), 5/10s limiter, /chat router
+│   │   └── (ai, notifications) [Planned]
+│   └── tests/                         # [Exists] unit/, contract/, integration/ Pytest suites (76 M3 + 57 M4 + 33 M5 = 166 tests)
 └── frontend/                          # [Exists] React 19 + Vite 8 + TypeScript app
     ├── package.json & package-lock.json
     ├── vite.config.ts                 # Dev server on :5173 + `/api` & `/ws` proxies to :8000
@@ -456,12 +463,12 @@ krikbuzz-live/
         ├── config/env.ts              # VITE_API_BASE_URL / VITE_WS_BASE_URL + buildWsUrl()
         ├── types/api.ts               # Shared TypeScript API, auth, match, predictions, WS & simulate contracts
         ├── lib/navigation.ts          # Safe relative `?next=` redirect sanitizer
-        ├── api/                       # Centralized fetch client + health, auth, matches & predictions modules
+        ├── api/                       # Centralized fetch client (Retry-After aware) + health, auth, matches, predictions & chat modules
         ├── context/AuthContext.tsx    # Lightweight Bearer JWT session & /api/auth/me revalidation
-        ├── hooks/                     # useBackendHealth (TanStack Query) + useMatchStream (native WS + replay + prediction_scored)
+        ├── hooks/                     # useBackendHealth (TanStack Query) + useMatchStream (native WS + replay + prediction_scored + chat)
         ├── data/roadmap.ts            # Honest Live vs Planned module & API contract specs
-        ├── components/                # Layout, StatusPill, ProtectedRoute, ErrorBoundary, match/{PredictionsPanel,LeaderboardPanel}
-        └── pages/                     # Home, MatchCentre (live WS + scorecard + Predict + Board), Login, Signup, Profile, Admin, SystemStatus, FeaturePreview, NotFound
+        ├── components/                # Layout, StatusPill, ProtectedRoute, ErrorBoundary, match/{PredictionsPanel,LeaderboardPanel,ChatPanel}
+        └── pages/                     # Home, MatchCentre (live WS + scorecard + Predict + Board + Chat), Login, Signup, Profile, Admin, SystemStatus, FeaturePreview, NotFound
 ```
 
 ---
@@ -538,9 +545,9 @@ Open `http://localhost:5173`. Visit `/matches/demo` for the live WebSocket score
 
 ```bash
 cd backend
-uv run alembic current          # Check applied revision (20261225_0004 head)
+uv run alembic current          # Check applied revision (20261226_0005 head)
 uv run alembic upgrade head     # Apply migrations
-uv run alembic downgrade 20261225_0003  # Verify M4 migration rollback
+uv run alembic downgrade 20261225_0004  # Verify M5 migration rollback
 ```
 
 ### 7. Lint, test, and build checks
@@ -609,8 +616,8 @@ Planned 12-phase execution sequence from [`docs/12-development-roadmap.md`](docs
 - [ ] **Phase 1 (Partially complete):** Local Docker Compose (`db` + `api`), `.env.example`, `.gitignore`, health/readiness, and React shell merged on `main` (`8cc2704`); cloud VM + Caddy provisioning pending
 - [x] **M3 Looping `demo` ball simulator & admin control API (Merged PR #4, `c191216`):** idempotent `seed_demo.py`, PostgreSQL advisory-locked `SimulatorManager`, cycle rollover preserving monotonic `seq`, `POST /api/matches/{match_id}/simulate` (`require_admin`), and Admin Simulator Console
 - [x] **M3 WebSocket hub & gap-free replay locally (Merged PR #4, `c191216`; cloud deploy pending):** native `/ws?matchId=<id>&since=<seq>`, `InMemoryBroker`, FIFO chunk-drain `BUFFERING → DRAINING → LIVE` replay, slow-client eviction (`4008`), heartbeat `25s`, 50-WS loopback benchmark (`max 29.71 ms`), live React Match Centre, and desktop/mobile browser E2E
-- [x] **M4 Over-run predictions, atomic settlement & live leaderboard (`feat/predictions-leaderboard`, PR pending):** `predictions` + `over_settlements` (`20261225_0004`, 11 tables), `FOR SHARE` locking, `ON CONFLICT DO NOTHING` settlement (`10 / 3 / 0`), `20/60s` per-`user_id` limit, zero-PII leaderboard, 11-field `prediction_scored` WS event, `PredictionsPanel` / `LeaderboardPanel`, `m4_benchmark.py`
-- [ ] Fan chat, `5 / 10s` rate limiting, and 2-layer moderation (`M5`)
+- [x] **M4 Over-run predictions, atomic settlement & live leaderboard (Merged PR #5, `490ee9c`):** `predictions` + `over_settlements` (`20261225_0004`), `FOR SHARE` locking, `ON CONFLICT DO NOTHING` settlement (`10 / 3 / 0`), `20/60s` per-`user_id` limit, atomic `func.count().over()` leaderboard (`3e6009f`), `prediction_scored` WS event, `PredictionsPanel` / `LeaderboardPanel`, `m4_benchmark.py`
+- [x] **M5 Fan chat, `5 / 10s` rate limiting & 2-layer moderation (`feat/fan-chat-moderation`, PR #6 pending):** `chat_messages` (`20261226_0005`, `7 of 11` tables live), `5 / 10s` per `(user_id, match_id)` (`429` + `Retry-After`), deterministic Layer 1 + LLM Layer 2 (`422`), `chat` WS event, `ChatPanel` UI *(live external LLM key pending)*
 - [ ] AI commentary worker, grounded *Ask the Match*, and G2 summary (`M6`)
 - [ ] Full frontend feature integration, PWA offline scoreboard (B1), Web Push alerts (B2), and optional Redis G1
 - [ ] Full evaluation testing, 50-client live **public `wss://`** verification, final deployment, and walkthrough prep
@@ -634,14 +641,14 @@ Planned 12-phase execution sequence from [`docs/12-development-roadmap.md`](docs
 | 01 | [`docs/01-requirements-analysis.md`](docs/01-requirements-analysis.md) | Requirements matrix (M1–M7, G1–G2, B1–B3), FR/NFR, and conflicts |
 | 02 | [`docs/02-system-architecture.md`](docs/02-system-architecture.md) | Modular monolith topology, module boundaries, end-to-end flows, trade-offs |
 | 03 | [`docs/03-technology-stack-and-decisions.md`](docs/03-technology-stack-and-decisions.md) | Stack comparisons, verified Dec 2026 free-tier limits, CVEs, citations |
-| 04 | [`docs/04-database-design.md`](docs/04-database-design.md) | 11-table PostgreSQL ER diagram (incl. `over_settlements`), constraints, SQL queries, loop model, Alembic `0001`–`0004` |
-| 05 | [`docs/05-api-specification.md`](docs/05-api-specification.md) | Required REST contract (M1–M4 live) + additive extensions, schemas, status codes |
-| 06 | [`docs/06-websocket-and-realtime-design.md`](docs/06-websocket-and-realtime-design.md) | Subscribe-buffer-replay-drain protocol, FIFO chunk-drain, `prediction_scored`, Redis Pub/Sub (G1) |
+| 04 | [`docs/04-database-design.md`](docs/04-database-design.md) | 11-table PostgreSQL ER diagram (`7 of 11` live incl. `chat_messages`), constraints, SQL queries, loop model, Alembic `0001`–`0005` |
+| 05 | [`docs/05-api-specification.md`](docs/05-api-specification.md) | Required REST contract (M1–M5 live) + additive extensions, schemas, status codes |
+| 06 | [`docs/06-websocket-and-realtime-design.md`](docs/06-websocket-and-realtime-design.md) | Subscribe-buffer-replay-drain protocol, FIFO chunk-drain, `prediction_scored`, `chat`, Redis Pub/Sub (G1) |
 | 07 | [`docs/07-ai-system-design.md`](docs/07-ai-system-design.md) | Provider adapter, quota math, commentary cache, Ask grounding, moderation |
 | 08 | [`docs/08-frontend-and-pwa-design.md`](docs/08-frontend-and-pwa-design.md) | React/Vite design, routes, state, Workbox PWA, Web Push |
 | 09 | [`docs/09-deployment-and-infrastructure.md`](docs/09-deployment-and-infrastructure.md) | ₹0 hosting comparison, OCI + Cloudflare Pages blueprint, Caddy, backups |
 | 10 | [`docs/10-security-design.md`](docs/10-security-design.md) | Argon2id, PyJWT, RBAC, CORS, rate limits, SSRF protection, secrets |
-| 11 | [`docs/11-testing-and-quality-assurance.md`](docs/11-testing-and-quality-assurance.md) | Evaluation-mapped test matrix & real M1–M4 / benchmark results |
+| 11 | [`docs/11-testing-and-quality-assurance.md`](docs/11-testing-and-quality-assurance.md) | Evaluation-mapped test matrix & real M1–M5 / benchmark / backup-drill results |
 | 12 | [`docs/12-development-roadmap.md`](docs/12-development-roadmap.md) | 12-phase execution schedule, dependencies, acceptance criteria, cut-line |
 | 13 | [`docs/13-project-directory-structure.md`](docs/13-project-directory-structure.md) | Monorepo layout blueprint and vertical domain slice rationale |
 | 14 | [`docs/14-ai-walkthrough-preparation.md`](docs/14-ai-walkthrough-preparation.md) | 20-minute walkthrough prep: replay proof, grounding, 100k scaling bottlenecks |
@@ -674,22 +681,23 @@ The challenge evaluates building an always-live, mobile-first cricket match cent
 
 ## Current Project Status
 
-**Current phase: M1–M3 Merged (`main` @ `c191216`) + M4 Predictions & Leaderboard (`feat/predictions-leaderboard` — PR pending)**
+**Current phase: M1–M4 Merged (`main` @ `490ee9c`) + M5 Fan Chat, CI & Ops (`feat/fan-chat-moderation` — PR #6 pending)**
 
 - **Implemented:**
   - Foundation (merged on `main` at `8cc2704`): `.gitignore`, `.env.example`, `docker-compose.yml`, `Makefile`, FastAPI app factory, structured JSON logs, centralized error envelope, CORS, async SQLAlchemy 2.0 `Base`, Alembic baseline `20261223_0001`, `/api/health`, `/api/health/ready`, React 19 + Vite shell with live connectivity indicator and `/system`.
   - M1 Auth & Users DB (merged via PR #2 at `1a21354`): `users` ORM model + migration `20261223_0002`, `pwdlib[argon2]`, pinned `HS256` `PyJWT`, hardened in-process `SlidingWindowRateLimiter`, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/admin/status`, `backend/scripts/bootstrap_admin.py`, and React `/login`, `/signup`, `/profile`, `/admin` UI.
   - M2 Delivery Model & Scoring Engine (merged via PR #3 at `ae707c9`): `matches`, `innings`, `deliveries` ORM models + migration `20261225_0003`, pure deterministic `app/matches/scoring.py` (including MCC Law 21 `no_ball` bowler penalty fix), transactional `SELECT ... FOR UPDATE` delivery persistence, `history_truncated` fix for `since=0`, and `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=<seq>`, `GET /api/matches/:id/scoreboard`.
   - M3 Live Simulator, WebSocket Hub & Frontend Integration (merged via PR #4 at `c191216`): idempotent `backend/scripts/seed_demo.py`, advisory-locked `SimulatorManager` (cycle rollover preserving monotonic `seq`), `POST /api/matches/{match_id}/simulate` (`require_admin`), `InMemoryBroker` (`--workers 1`), `WebSocketHub` with FIFO chunk-drain `BUFFERING → DRAINING → LIVE` replay (`4008` slow-client eviction, `25s` heartbeat, `100` per-IP cap), `uvicorn`+`websockets` test migration (0 warnings), `backend/scripts/ws_load_test.py`, live React `MatchCentrePage`, and Admin Simulator Controls.
-  - M4 Over-Run Predictions & Live Leaderboard (`feat/predictions-leaderboard`): `predictions` + `over_settlements` ORM models + migration `20261225_0004` (**11-table total schema**, `trigger_seq` intentionally has no FK to `deliveries`), `backend/app/predictions/` (`scoring.py`, `FOR SHARE` lock check on legal/illegal deliveries, atomic `ON CONFLICT DO NOTHING` settlement inside `record_delivery()`, `20/60s` per-`user_id` rate limit, `POST /predictions`, `GET /predictions/me`, public zero-PII `GET /leaderboard`), 11-field `prediction_scored` WS cache-invalidation event, `PredictionsPanel` / `LeaderboardPanel` UI (incl. both M4 review fixes), and `backend/scripts/m4_benchmark.py`.
-- **Tested and passing (2026-12-25):**
-  - M3 Backend (`c191216`): Ruff clean (`62` files), **76/76 Pytest tests, 0 warnings**; 50-client WS loopback benchmark (`p50=21.62 ms`, `p95=27.69 ms`, `max=29.71 ms`, `0` drops/dups); desktop/mobile browser E2E verified.
-  - M4 Backend, Migrations & Docker (`krikbuzz_test_m4_gate`, isolated temp DB + live rebuild): Ruff clean (`74` files), Alembic `upgrade head → downgrade 20261225_0003 → upgrade head → alembic check` passed, **`133/133` Pytest passed in `17.17s` (`0` failed, `0` warnings; `57` new M4 + `76` M3)** after bumping `test_database_readiness.py:43` to `20261225_0004`; `docker compose up -d --build api` healthy at `alembic_revision: "20261225_0004"`, `simulator: leader`, anonymous `GET /leaderboard` `200`, `GET /predictions/me` `401`, `POST /predictions` `401`.
-  - M4 Benchmark (`scripts/m4_benchmark.py`): `ws_prediction_scored_50` `p95=62.22 ms`, `max=62.49 ms`, `0` drops/dups; 50-row settlement `42.42 ms` DB / `57.07 ms` `step_once`; `leaderboard_query` `p95=75.47 ms` (`3` SQL queries); `lock_boundary_25_vs_wide` `25/25` `409`, `lock_serialization_valid=true`; `concurrent_submissions_50` `50/50` `201` (`p95=1286.24 ms` cold-pool burst — exceeded aspirational `150 ms` target, tracked as R-13 in `docs/16`).
-  - Frontend & Live M4 Browser E2E (`http://127.0.0.1:5173/matches/demo` against rebuilt `api` at `20261225_0004`, temp fan user deleted afterward): `npm run typecheck`, `npm run lint`, and `npm run build` passed (`0` errors, `0` warnings). Desktop `1280×800` verified unauth `Predict` `?next=` prompt, public `Board` empty state (zero emails), signup → predict `6-10` on `Cycle 13 · Inn 2 · Over 6` (`Pending` lock), live no-reload `prediction_scored` settlement (`Ov 6: 7 runs → 6-10`, `+10 Exact`), and `Board` `#1 (You) · 10 pts` across `All Cycles` and `Cycle 13` pills (zero emails). Mobile `390×844` verified `375px` layout (`wheelShift: 0`, zero horizontal overflow) and `0` console errors.
-- **Not implemented / Not deployed:**
-  - Remaining 5 planned tables (`innings_summaries`, `chat_messages`, `push_subscriptions`, `ai_commentary_cache`, `ai_usage_logs`), moderated fan chat (`M5`), AI commentary/Ask/summary (`M6`), PWA/offline cache (`B1`), Web Push (`B2`), Redis Pub/Sub (`G1`), GitHub Actions CI, automated Playwright CI, backups/uptime alerts, and public cloud deployment (`https://` + `wss://`).
-- **Recommended next phase:** Open/merge the `feat/predictions-leaderboard` PR, implement **M5 — Fan Chat (`5 / 10s` `429`, 2-layer `422` moderation)** and **M6 — Grounded AI Commentary / Ask**, and provision public cloud hosting (OCI VM + Caddy + CF Pages) in parallel for `wss://` verification.
+  - M4 Over-Run Predictions & Live Leaderboard (merged via PR #5 at `490ee9c`, incl. `3e6009f`): `predictions` + `over_settlements` ORM models + migration `20261225_0004`, `backend/app/predictions/` (`4` SQL round-trips on submit, `FOR SHARE` lock check, atomic `ON CONFLICT DO NOTHING` settlement, `20/60s` per-`user_id` limit, atomic `func.count().over()` leaderboard), `prediction_scored` WS event, `PredictionsPanel` / `LeaderboardPanel` UI, and `backend/scripts/m4_benchmark.py`.
+  - M5 Fan Chat, CI & Prod Ops (`feat/fan-chat-moderation`): `chat_messages` ORM model + migration `20261226_0005` (**7 of 11 tables live**), `backend/app/chat/` (`5 / 10s` per `(user_id, match_id)` `429` + `Retry-After`, Layer 1 deterministic + Layer 2 LLM `422` moderation, `POST`/`GET /api/matches/{id}/chat`), WS `chat` event, `ChatPanel` UI, runtime `httpx` dependency, `deploy/Caddyfile`, `docker-compose.prod.yml`, `.env.prod.example`, `backup_db.sh` / `restore_db.sh`, and `.github/workflows/ci.yml`.
+- **Tested and passing (2026-12-26):**
+  - M4 (`3e6009f`, merged PR #5 `490ee9c`): `133/133` Pytest (`0` warnings); post-opt `m4_benchmark.py` (cold `0 → 50`): `concurrent_submissions_50` `p95=1201.65 ms` (down from `1286.24 ms`), `leaderboard_query` `p95=67.69 ms` (`2` SQL queries, down from `3`), `ws_prediction_scored_50` `p95=79.53 ms` (`0` drops/dups), `lock_boundary_25_vs_wide` `25/25` `409`.
+  - M5 Backend, Migrations & Docker (`krikbuzz_test_m5` + live rebuild): Ruff clean, Alembic `upgrade head → downgrade 20261225_0004 → upgrade head → alembic check` passed, **`166/166` Pytest passed in `19.43s` (`0` failed, `0` warnings; `33` new M5)**; rebuilt `krikbuzz-api` healthy at `alembic_revision: "20261226_0005"`, `simulator: leader`.
+  - Frontend, Live M5 E2E & Live `429` Check: `npm run typecheck`, `npm run lint`, and `npm run build` exited `0` (`dist/assets/index-DjsnjU0F.js 406.39 kB`, `837ms`). Live desktop/mobile Browser E2E (`http://127.0.0.1:5173/matches/demo`) verified logged-out prompt, XSS banter literal escaping, `422` block absent on reload, zero emails, and `375px` inside `390px` (`wheelShift: 0`). Live `6-in-2s` HTTP burst verified `[(201),(201),(422),(201),(201),(429, Retry-After: 10)]` (temp data cleaned up).
+  - Ops & Backup Drill: `docker compose -f docker-compose.prod.yml config --quiet` valid, `sh -n` clean, secret hygiene check passed; live `backup_db.sh` (`142,868 B`) restored `6` M4 domain tables + `alembic_version` into `krikbuzz_restore_verify` and dropped cleanly.
+- **Not implemented / Not deployed / Blocked:**
+  - Remaining 4 planned tables (`innings_summaries`, `push_subscriptions`, `ai_commentary_cache`, `ai_usage_logs`), AI commentary/Ask/summary (`M6`), live external LLM moderation key verification (no `GROQ_API_KEY` / `GEMINI_API_KEY` in VM), PWA/offline cache (`B1`), Web Push (`B2`), Redis Pub/Sub (`G1`), automated Playwright CI, remote CI run (awaits push), and **public cloud deployment (`https://` + `wss://`, blocked on owner cloud credentials)**.
+- **Recommended next phase:** Review/merge PR #6 (`feat/fan-chat-moderation`), provision cloud hosting (OCI VM + Caddy + CF Pages) and LLM keys to unblock R-02/R-10/R-12, then implement **M6 — Grounded AI Commentary / Ask / G2 Summary**.
 
 Key open decisions requiring owner approval (full list in [`docs/15-architecture-decision-records.md`](docs/15-architecture-decision-records.md)):
 1. Submission deadline confirmation (`26 Dec` vs `27 Dec 2026`).

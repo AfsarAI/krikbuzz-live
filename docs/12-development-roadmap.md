@@ -12,10 +12,10 @@
 
 | Status Bucket | Scope / Milestone | Reference |
 |---|---|---|
-| **Completed (Merged on `main`)** | Foundation (local Docker/FastAPI/React shell), **M1** Auth & RBAC (`users`), **M2** Scoring Engine (`matches`/`innings`/`deliveries`), **M3** Simulator & WebSocket Hub (local) | PR #1 (`8cc2704`), PR #2 (`1a21354`), PR #3 (`ae707c9`), PR #4 (`c191216`) |
-| **In-Progress (Local Branch, PR Pending)** | **M4** Predictions, `over_settlements` (`20261225_0004`), atomic settlement, `prediction_scored` WS, `Predict` & `Board` UI *(`133/133` gate, Docker `api` at `20261225_0004`, & desktop/mobile live Browser E2E passed)* | Branch `feat/predictions-leaderboard` |
+| **Completed (Merged on `main`)** | Foundation (local Docker/FastAPI/React shell), **M1** Auth & RBAC (`users`), **M2** Scoring Engine (`matches`/`innings`/`deliveries`), **M3** Simulator & WebSocket Hub (local), **M4** Predictions & Leaderboard (`20261225_0004`, R-14 hardening `3e6009f`) | PR #1 (`8cc2704`), PR #2 (`1a21354`), PR #3 (`ae707c9`), PR #4 (`c191216`), PR #5 (`490ee9c`) |
+| **In-Progress (Local Branch, PR Pending)** | **M5** Fan Chat & 2-layer moderation (`20261226_0005`, `5/10s` `429`, `422` block, live `Chat` tab), plus `deploy/Caddyfile`, `docker-compose.prod.yml`, `backup_db.sh`/`restore_db.sh` (verified restore drill), and `.github/workflows/ci.yml` (`166/166` Pytest, `0` warnings) | Branch `feat/fan-chat-moderation` |
 | **Deferred (Post-Core / Scale)** | **B1** PWA offline scoreboard, **B2** Web Push wicket alerts, **G1** Redis Pub/Sub multi-instance scaling (`--profile scale`), **G2** AI innings recap, **B3** Voice Ask | Cut-line §3 below |
-| **Not Started** | **M5** Fan Chat & `422` moderation, **M6** AI commentary & grounded *Ask the Match*, GitHub Actions CI, automated Playwright CI, public `https://` / `wss://` deployment & 50-client public load test, backups/uptime alerting | Phases 1/5/7/8/10/11/12 |
+| **Not Started / Blocked** | **M6** AI commentary & grounded *Ask the Match*, automated Playwright CI, live LLM moderation API key verification, external uptime alerting, and **public `https://` / `wss://` deployment & 50-client public load test** *(blocked on cloud VM/DNS credentials)* | Phases 1/5/8/10/11/12 |
 
 ---
 
@@ -79,23 +79,23 @@ flowchart LR
 - **Status (2026-12-25):** Hardened (`a8e4eda`: FIFO chunk-drain replay buffers, IP-cap race fix, `uvicorn`+`websockets` 0-warning test migration; `5012c99`: contiguous replay cursor, abort stale fetches, gated live invalidations; `8ab3763`: doc clarifications), verified (`76/76` Pytest, 50-WS loopback benchmark `p50=21.62 ms`, `p95=27.69 ms`, `max=29.71 ms`, `0` gaps/dups, desktop/mobile browser E2E), and merged via PR #4 (`c191216`). **Public cloud deployment (`https://` + `wss://`) and public load test remain Not Started.**
 - **Relevant Tests:** `T-WS-01`..`T-WS-03`, `T-WS-05`, `T-WS-06` *(Passed)*; `T-WS-04` *(Passed locally on loopback; public `wss://` Not Started)*.
 
-### Phase 6 — Predictions & Live Leaderboard (15 pts) *(Implemented & Tested Locally — `feat/predictions-leaderboard`, PR Pending)*
+### Phase 6 — Predictions & Live Leaderboard (15 pts) *(Completed — Merged PR #5 `490ee9c`)*
 - **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Morning
 - **Objectives:** `predictions` + `over_settlements` tables (`20261225_0004`), `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions/me`, `GET /api/matches/:id/leaderboard`, lock check under `FOR SHARE` match/innings locks, `UNIQUE(match_id, cycle_number, innings_number, over_number, user_id)` conflict mapping to `409 DUPLICATE_PREDICTION`, atomic settlement inside `record_delivery()` TX (`10`/`3`/`0`) with `ON CONFLICT DO NOTHING`, WS `prediction_scored` (11 fields, zero PII), and `PredictionsPanel` / `LeaderboardPanel` UI.
 - **Dependencies:** Phases 3 & 5.
-- **Status (2026-12-25):** Implemented on `feat/predictions-leaderboard` (PR pending). Code review passed (`0 Critical, 0 High`; both frontend Medium findings fixed in `PredictionsPanel.tsx` & `LeaderboardPanel.tsx`). Final backend & Docker gate PASSED (`133/133` Pytest in `17.17s`, `0` warnings, Ruff `74` files clean, Alembic round-trip passed, `api` container rebuilt & healthy at `20261225_0004` with live monotonic `seq` continuity); `m4_benchmark.py` recorded in [11-testing-and-quality-assurance.md](11-testing-and-quality-assurance.md).
+- **Status (2026-12-26):** Hardened (`3e6009f`: `submit_prediction()` 7→4 SQL round-trips, `get_leaderboard()` 3→2 SQL queries via `func.count().over()`, `PredictionsPanel` `limit=100`, single rollback), verified (`133/133` Pytest `0` warnings, Docker `api` rebuilt at `20261225_0004`, live desktop/mobile Browser E2E passed), and merged into `main` via PR #5 (`490ee9c`).
 - **Acceptance Criteria:** 5 concurrent identical requests → 1 × `201`, 4 × `409`; predicting after 1st wide/no-ball of an over → `409 PREDICTION_LOCKED`; boundary scores (`5`, `6`, `10`, `11`) exact.
-- **Relevant Tests:** `T-PRED-01` through `T-PRED-05` & live M4 Browser E2E *(Passed — desktop `1280×800` no-reload settlement & mobile `390×844` zero overflow; automated Playwright CI pending)*.
-- **Risks:** Cold-pool 50-POST burst latency (`p95=1286.24 ms`, R-13) and Low review follow-ups (R-14).
+- **Relevant Tests:** `T-PRED-01` through `T-PRED-05` & live M4 Browser E2E *(Passed)*.
+- **Risks:** Cold-pool 50-POST burst latency (`p95=1201.65 ms` post-opt, R-13) and remaining Low notes (R-14d/e deliberately retained).
 
-### Phase 7 — Fan Chat, Rate Limiting & Moderation (10 pts)
+### Phase 7 — Fan Chat, Rate Limiting & Moderation (10 pts) *(Implemented & Tested Locally — `feat/fan-chat-moderation`, PR Pending)*
 - **Priority:** P0 | **Est.:** 2.5 hrs | **Target:** 24 Dec Midday
-- **Objectives:** `POST /api/matches/:id/chat`, `GET /api/matches/:id/chat`, sliding-window rate limiter (`5 / 10s` per user+match → `429` + `Retry-After`), Layer 1 deterministic profanity/slur filter + Layer 2 LLM moderation adapter (`HTTP 422` on abuse), persist approved only, WS `chat` broadcast.
-- **Dependencies:** Phases 2 & 5 (Layer 2 plugs into Phase 8 adapter seamlessly via interface).
-- **Expected Outputs:** Moderated, rate-limited realtime match chat.
-- **Acceptance Criteria:** 6th msg in 3s returns `429`; abusive text returns `422` and is never broadcast; normal banter returns `201`.
-- **Relevant Tests:** `T-CHAT-01` through `T-CHAT-04`.
-- **Risks:** False positives on cricket banter (*"bowler got slaughtered"*). Keep test suite of benign banter phrases!
+- **Objectives:** `chat_messages` table (`20261226_0005`), `POST /api/matches/:id/chat`, `GET /api/matches/:id/chat` (cursor pagination), sliding-window rate limiter (`5 / 10s` per `user_id+match_id` → `429` + `Retry-After`), Layer 1 deterministic normalization/rules + Layer 2 configurable Groq/Gemini LLM moderation adapter (`HTTP 422 CHAT_MODERATION_BLOCKED` on abuse, zero PII sent, fail-open/fail-closed configurable), persist approved only, WS `chat` broadcast post-commit, and live `ChatPanel` UI.
+- **Dependencies:** Phases 2 & 5 (`httpx` moved to runtime deps for Docker `--no-dev`).
+- **Status (2026-12-26):** Implemented & verified (`166/166` Pytest `0` warnings, Alembic `20261226_0005` round-trip, `krikbuzz-api` rebuilt healthy at `20261226_0005`, frontend `typecheck`/`lint`/`build` clean). Note: live LLM API keys are unset locally, so Layer 2 LLM calls are verified via `httpx.MockTransport` and runtime uses deterministic Layer 1 (`moderation_status="rule_passed"`).
+- **Acceptance Criteria:** 6th msg in 10s returns `429` + `Retry-After`; abusive text returns `422` and is never persisted/broadcast; normal banter returns `201`.
+- **Relevant Tests:** `T-CHAT-01` through `T-CHAT-04` *(Passed)*.
+- **Risks:** Live LLM provider key not configured yet (tracked in R-10/R-11).
 
 ### Phase 8 — AI Layer: Commentary, Ask the Match & Guardrails (18 pts)
 - **Priority:** P0 | **Est.:** 4 hrs | **Target:** 24 Dec Afternoon/Evening
