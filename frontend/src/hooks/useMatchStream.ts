@@ -5,6 +5,7 @@ import type {
   BallEvent,
   BallsListResponse,
   ChatMessage,
+  InningsSummary,
   PredictionScoredEvent,
   WsServerEvent,
 } from '../types/api'
@@ -24,6 +25,7 @@ const MAX_CATCHUP_FOLLOWUP_PASSES = 3
 interface UseMatchStreamResult {
   balls: BallEvent[]
   chatMessages: ChatMessage[]
+  inningsSummaries: InningsSummary[]
   lastSeenSeq: number
   connectionState: StreamConnectionState
   historyTruncated: boolean
@@ -42,8 +44,22 @@ function mergeBallsDescending(existing: BallEvent[], incoming: BallEvent[]): Bal
   }
   for (const ball of incoming) {
     const prev = bySeq.get(ball.seq)
-    if (!prev || (!ball.replayed && prev.replayed)) {
+    if (!prev) {
       bySeq.set(ball.seq, ball)
+    } else if (!ball.replayed && prev.replayed) {
+      bySeq.set(ball.seq, {
+        ...ball,
+        commentary: ball.commentary ?? prev.commentary,
+        commentary_status: ball.commentary ? ball.commentary_status : prev.commentary_status,
+        commentary_source: ball.commentary_source ?? prev.commentary_source,
+      })
+    } else if (ball.commentary && !prev.commentary) {
+      bySeq.set(ball.seq, {
+        ...prev,
+        commentary: ball.commentary,
+        commentary_status: ball.commentary_status,
+        commentary_source: ball.commentary_source,
+      })
     }
   }
   const ordered = Array.from(bySeq.values()).sort((a, b) => b.seq - a.seq)
@@ -54,6 +70,7 @@ interface StreamState {
   matchId: string
   balls: BallEvent[]
   chatMessages: ChatMessage[]
+  inningsSummaries: InningsSummary[]
   lastSeenSeq: number
   connectionState: StreamConnectionState
   historyTruncated: boolean
@@ -69,6 +86,7 @@ function emptyStreamState(matchId: string): StreamState {
     matchId,
     balls: [],
     chatMessages: [],
+    inningsSummaries: [],
     lastSeenSeq: 0,
     connectionState: 'connecting',
     historyTruncated: false,
@@ -350,6 +368,46 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
           return
         }
 
+        if (payload.type === 'commentary') {
+          if (payload.match_id && payload.match_id !== matchId) {
+            return
+          }
+          updateState((s) => {
+            const idx = s.balls.findIndex((b) => b.seq === payload.seq)
+            if (idx === -1) return s
+            const target = s.balls[idx]
+            const updated: BallEvent = {
+              ...target,
+              commentary: payload.commentary,
+              commentary_status: payload.commentary_status,
+              commentary_source: payload.commentary_source,
+            }
+            const nextBalls = s.balls.slice()
+            nextBalls[idx] = updated
+            return { ...s, balls: nextBalls }
+          })
+          return
+        }
+
+        if (payload.type === 'innings_summary') {
+          if (payload.match_id && payload.match_id !== matchId) {
+            return
+          }
+          updateState((s) => {
+            const existingIdx = s.inningsSummaries.findIndex(
+              (item) => item.innings_id === payload.innings_id,
+            )
+            if (existingIdx !== -1) return s
+            return {
+              ...s,
+              inningsSummaries: [...s.inningsSummaries, payload].sort(
+                (a, b) => a.cycle - b.cycle || a.innings - b.innings,
+              ),
+            }
+          })
+          return
+        }
+
         if (payload.type === 'ball') {
           if (hasSeenSeq(payload.seq)) {
             return
@@ -457,6 +515,7 @@ export function useMatchStream(matchId: string, enabled: boolean): UseMatchStrea
   return {
     balls: current.balls,
     chatMessages: current.chatMessages,
+    inningsSummaries: current.inningsSummaries,
     lastSeenSeq: current.lastSeenSeq,
     connectionState: current.connectionState,
     historyTruncated: current.historyTruncated,

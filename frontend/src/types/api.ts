@@ -381,10 +381,59 @@ export interface ChatWsEvent {
   message: ChatMessage
 }
 
+export interface CommentaryWsEvent {
+  type: 'commentary'
+  match_id: string
+  cycle: number
+  innings: number
+  seq: number
+  commentary: string
+  commentary_status: string
+  commentary_source: 'llm' | 'cached_llm' | 'template_fallback' | string
+}
+
+export interface InningsSummaryHighlight {
+  text: string
+  evidence_seq: number[]
+}
+
+export interface InningsSummary {
+  id: string
+  innings_id: string
+  match_id: string
+  cycle: number
+  innings: number
+  highlights: InningsSummaryHighlight[]
+  source: 'llm' | 'template_fallback'
+  model_used: string | null
+  created_at?: string
+}
+
+export interface InningsSummariesListResponse {
+  match_id: string
+  cycle: number
+  summaries: InningsSummary[]
+}
+
+export interface InningsSummaryWsEvent extends InningsSummary {
+  type: 'innings_summary'
+}
+
+export interface AskQuestionResponse {
+  answer: string
+  grounded: boolean
+  refused: boolean
+  source: 'llm' | 'template_fallback' | 'policy_refusal'
+  sources: string[]
+  intent: string
+}
+
 export type WsServerEvent =
   | (BallEvent & { type: 'ball' })
   | PredictionScoredEvent
   | ChatWsEvent
+  | CommentaryWsEvent
+  | InningsSummaryWsEvent
   | { type: 'replay_complete'; replayed_through_seq: number; history_truncated: boolean }
   | { type: 'cycle_started'; match_id: string; cycle: number; innings: number; seq: number }
   | { type: 'ping'; ts: string }
