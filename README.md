@@ -15,7 +15,7 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
   <img src="https://img.shields.io/badge/Backend-FastAPI_%2B_Python_3.12-0ea5e9?style=flat-square" alt="Backend: FastAPI, Python 3.12" />
   <img src="https://img.shields.io/badge/Data-PostgreSQL_16_(Alembic)-0ea5e9?style=flat-square" alt="Database: PostgreSQL 16 and Alembic" />
   <img src="https://img.shields.io/badge/Auth-Argon2id_%2B_PyJWT_HS256-10b981?style=flat-square" alt="Auth: Argon2id and PyJWT HS256" />
-  <img src="https://img.shields.io/badge/Public_Deploy-Blocked_on_Creds-f59e0b?style=flat-square" alt="Public Deploy: Blocked on Credentials" />
+  <img src="https://img.shields.io/badge/Public_Deploy-Live_Azure_HTTPS%2FWSS-10b981?style=flat-square" alt="Public Deploy: Live Azure HTTPS/WSS" />
 </p>
 
 <p>
@@ -33,11 +33,16 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
 
 ---
 
-> **Current Phase — M1–M6 & G2 Merged (`main` @ `0f0fd80`)**
+> **Current Phase — Live on Azure (`https://krikbuzz-live-api.eastasia.cloudapp.azure.com`) · M1–M7 & G2 Running**
 >
-> Foundation (`8cc2704`), **M1 Auth & RBAC** (`1a21354`), **M2 Scoring Engine** (`ae707c9`), **M3 Live Simulator & WS Hub** (`c191216`), **M4 Predictions & Leaderboard** (`490ee9c`), **M5 Fan Chat, Moderation, CI & Prod Ops** (`6d9836d`), and **M6 Async AI Commentary, Grounded Ask & G2 Summary** (`0f0fd80`, PR #7) are all merged on `main`. Includes `ai_commentary_cache`, `innings_summaries`, `ai_usage_logs` (`20261226_0006`, **`10` tables live**), provider-agnostic `LLMOrchestrator` (`groq → gemini → openrouter` + circuit breakers), bounded non-blocking `AIWorker`, 4-stage SQL-grounded *Ask the Match* (`POST /api/matches/:id/ask`), idempotent G2 3-highlight recaps (`GET /api/matches/:id/summaries`), WS `commentary`/`innings_summary` events, and `AskPanel` UI.
+> Foundation (`8cc2704`), **M1 Auth & RBAC** (`1a21354`), **M2 Scoring Engine** (`ae707c9`), **M3 Live Simulator & WS Hub** (`c191216`), **M4 Predictions & Leaderboard** (`490ee9c`), **M5 Fan Chat, Moderation, CI & Prod Ops** (`6d9836d`), **M6 Async AI Commentary, Grounded Ask & G2 Summary** (`0f0fd80`), and **Live Match Centre Tab Routing** (`31dd130`, PR #8) are all merged on `main`.
 >
-> Live external LLM key verification (`GROQ_API_KEY` / `GEMINI_API_KEY`), automated Playwright CI, PWA offline cache (`B1`), Web Push (`B2`), Redis Pub/Sub (`G1`), and **public cloud deployment (`https://` / `wss://`, blocked on owner credentials)** remain pending. See [Current Project Status](#current-project-status).
+> **Live Production Deployment (Azure for Students, `eastasia`, `Standard_B2als_v2`):**
+> - **URL (SPA + API + WSS, zero-CORS same-origin):** https://krikbuzz-live-api.eastasia.cloudapp.azure.com
+> - **Health / Readiness:** `/api/health` (`200`), `/api/health/ready` (`200`, PostgreSQL `3.09 ms`, Alembic `20261226_0006`, simulator `leader`)
+> - **Verified 50-client WSS + 10 mid-run reconnects via Caddy TLS:** `50/50` exact match, `0` duplicates, `0` missing events, `p50=19.15 ms`, `p95=32.45 ms`, `p99=35.72 ms`, `max=36.03 ms`
+> - **Backups & Budget:** Daily `backup_db.sh` cron (`03:15 UTC`, 7-day retention) with verified `pg_restore` round-trip; `krikbuzz-live-budget-80` (\$80/mo alert at 50% & 80%).
+> - **Optional remaining:** Live external LLM API keys (`GROQ_API_KEY` / `GEMINI_API_KEY`), automated Playwright CI, Redis Pub/Sub (`G1`), PWA offline cache (`B1`), and Web Push (`B2`). See [Current Project Status](#current-project-status).
 
 ---
 
