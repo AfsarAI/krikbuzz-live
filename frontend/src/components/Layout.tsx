@@ -1,47 +1,15 @@
-import {
-  Activity,
-  Home,
-  LogIn,
-  LogOut,
-  MessageSquare,
-  Radio,
-  Sparkles,
-  Target,
-  Trophy,
-  UserRound,
-} from 'lucide-react'
+import { Home, LogIn, LogOut, Radio, UserRound } from 'lucide-react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { backendDocsUrl } from '../config/env'
 import { useAuth } from '../context/AuthContext'
-import { StatusPill } from './StatusPill'
 
 const desktopNavItems = [
-  { to: '/matches/demo', label: 'Match Centre', id: 'nav-match-centre' },
-  { to: '/matches/demo?tab=predict', label: 'Predictions', id: 'nav-predictions' },
-  { to: '/matches/demo?tab=leaderboard', label: 'Leaderboard', id: 'nav-leaderboard' },
-  { to: '/matches/demo?tab=chat', label: 'Chat', id: 'nav-chat' },
-  { to: '/matches/demo?tab=ask', label: 'Ask AI', id: 'nav-ask' },
-  { to: '/system', label: 'System', id: 'nav-system' },
+  { to: '/matches/demo', label: 'Live Match', id: 'nav-match-centre' },
+  { to: '/', label: 'Home', id: 'nav-home', end: true },
 ]
 
 const mobileNavItems = [
   { to: '/', label: 'Home', icon: Home, end: true, id: 'mobile-nav-home' },
-  { to: '/matches/demo', label: 'Match', icon: Radio, end: false, id: 'mobile-nav-match' },
-  {
-    to: '/matches/demo?tab=predict',
-    label: 'Predict',
-    icon: Target,
-    end: false,
-    id: 'mobile-nav-predict',
-  },
-  {
-    to: '/matches/demo?tab=chat',
-    label: 'Chat',
-    icon: MessageSquare,
-    end: false,
-    id: 'mobile-nav-chat',
-  },
-  { to: '/system', label: 'System', icon: Activity, end: false, id: 'mobile-nav-system' },
+  { to: '/matches/demo', label: 'Live Match', icon: Radio, end: false, id: 'mobile-nav-match' },
 ]
 
 export function Layout() {
@@ -62,7 +30,7 @@ export function Layout() {
       <header className="top-header">
         <div className="container top-header-inner">
           <NavLink id="brand-home-link" to="/" className="brand-link">
-            <span className="brand-mark" aria-hidden="true">
+            <span className="brand-mark brand-mark-live" aria-hidden="true">
               <Radio size={17} strokeWidth={2.2} />
             </span>
             <span className="brand-text">
@@ -76,24 +44,15 @@ export function Layout() {
                 key={item.to}
                 id={item.id}
                 to={item.to}
+                end={item.end}
                 className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
               >
                 {item.label}
               </NavLink>
             ))}
-            {user?.role === 'admin' && (
-              <NavLink
-                id="nav-admin"
-                to="/admin"
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-              >
-                Admin
-              </NavLink>
-            )}
           </nav>
 
           <div className="header-actions">
-            <StatusPill />
             {isAuthenticated && user ? (
               <div className="header-auth-group">
                 <NavLink id="header-profile-link" to="/profile" className="header-user-link">
@@ -127,31 +86,13 @@ export function Layout() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span>Krikbuzz Live · India AI Open Round 2</span>
+          <span>Krikbuzz Live · Real-time Cricket Match Centre</span>
           <div className="footer-links">
-            <NavLink to="/matches/demo?tab=ask">
-              <Sparkles
-                size={13}
-                style={{ verticalAlign: '-2px', marginRight: 4 }}
-                aria-hidden="true"
-              />
-              Ask AI
-            </NavLink>
-            <NavLink to="/matches/demo?tab=leaderboard">
-              <Trophy
-                size={13}
-                style={{ verticalAlign: '-2px', marginRight: 4 }}
-                aria-hidden="true"
-              />
-              Leaderboard
-            </NavLink>
-            <a href={backendDocsUrl} target="_blank" rel="noreferrer">
-              OpenAPI Docs
-            </a>
+            <NavLink to="/matches/demo">Scorecard</NavLink>
+            <NavLink to="/matches/demo?view=pitch">Pitch View</NavLink>
             <NavLink to={isAuthenticated ? '/profile' : '/login'}>
               {isAuthenticated ? 'Profile' : 'Account'}
             </NavLink>
-            <NavLink to="/admin">Admin Check</NavLink>
           </div>
         </div>
       </footer>
