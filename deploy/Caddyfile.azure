@@ -1,0 +1,63 @@
+# Krikbuzz Live — Production dual-host Caddy 2 config (Azure + custom domain).
+# Serves atomic symlinked frontend releases from /srv/web/current (parent dir mounted
+# so switching /srv/web/current never pins Caddy to a stale directory inode).
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN}, krikbuzz-live.afsarai.xyz {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# Redact optional WS ?token=... query parameters from access logs.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token REDACTED
+				}
+			}
+		}
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	@backend path /api/* /ws /docs /redoc /openapi.json
+	handle @backend {
+		reverse_proxy api:8000 {
+			flush_interval -1
+			transport http {
+				keepalive 90s
+				keepalive_idle_conns 64
+			}
+		}
+	}
+
+	# Immutable hashed static bundles can be cached aggressively.
+	@assets path /assets/*
+	handle @assets {
+		header Cache-Control "public, max-age=31536000, immutable"
+		root * /srv/web/current
+		file_server
+	}
+
+	# Always revalidate SPA shell so open tabs never request stale bundle hashes.
+	handle {
+		header Cache-Control "no-cache"
+		root * /srv/web/current
+		try_files {path} /index.html
+		file_server
+	}
+}
