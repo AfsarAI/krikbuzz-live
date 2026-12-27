@@ -162,6 +162,7 @@ export function MatchCentrePage() {
   }
 
   const [ballFilter, setBallFilter] = useState<BallFilterId>('all')
+  const [showAllBalls, setShowAllBalls] = useState(false)
   const [selectedInnings, setSelectedInnings] = useState<{
     matchId: string
     innings: number
@@ -334,6 +335,11 @@ export function MatchCentrePage() {
     return stream.balls
   }, [ballFilter, stream.balls])
 
+  const visibleBalls = useMemo(
+    () => (showAllBalls ? filteredBalls : filteredBalls.slice(0, 60)),
+    [filteredBalls, showAllBalls],
+  )
+
   const overGroups = useMemo(() => {
     const groups: Array<{
       key: string
@@ -346,7 +352,7 @@ export function MatchCentrePage() {
       balls: BallEvent[]
     }> = []
     const byKey = new Map<string, (typeof groups)[number]>()
-    for (const ball of filteredBalls) {
+    for (const ball of visibleBalls) {
       const key = `${ball.cycle}-${ball.innings}-${ball.over}`
       let group = byKey.get(key)
       if (!group) {
@@ -369,7 +375,7 @@ export function MatchCentrePage() {
       group.balls.push(ball)
     }
     return groups
-  }, [filteredBalls])
+  }, [visibleBalls])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null
@@ -626,6 +632,28 @@ export function MatchCentrePage() {
                               <span className="feed-over-meta">
                                 Inn {group.innings} · {group.bowlers.join(', ')}
                               </span>
+                              <div className="feed-over-seq-strip" aria-label={`Over ${group.over} ball sequence`}>
+                                {group.balls
+                                  .slice()
+                                  .reverse()
+                                  .map((sb) => {
+                                    const sc = getBallChip(sb)
+                                    const cls = sb.is_wicket
+                                      ? 'mini-pill mini-pill-wicket'
+                                      : sb.extras_type !== 'none'
+                                        ? 'mini-pill mini-pill-extra'
+                                        : sb.batter_runs === 6
+                                          ? 'mini-pill mini-pill-six'
+                                          : sb.batter_runs === 4
+                                            ? 'mini-pill mini-pill-four'
+                                            : 'mini-pill'
+                                    return (
+                                      <span key={`ovseq-${sb.seq}`} className={`${cls} mini-pill-xs`}>
+                                        {sc.label}
+                                      </span>
+                                    )
+                                  })}
+                              </div>
                             </div>
                             <div className="feed-over-header-right mono">
                               <strong>{group.runs} run{group.runs === 1 ? '' : 's'}</strong>
@@ -651,7 +679,7 @@ export function MatchCentrePage() {
                                   <div className="ball-row-body">
                                     <div className="ball-row-meta">
                                       <span className="mono ball-over-label">
-                                        {ball.overs_display} ov · seq {ball.seq}
+                                        {ball.overs_display} ov
                                       </span>
                                       <span className="ball-matchup">
                                         {ball.bowler} to {ball.batter}
@@ -669,7 +697,8 @@ export function MatchCentrePage() {
                                       {ball.commentary ?? describeDelivery(ball)}
                                     </p>
                                     <p className="ball-row-sub mono">
-                                      Score <strong>{ball.score.runs}/{ball.score.wickets}</strong> ({ball.score.overs}) · Cycle {ball.cycle}
+                                      {ball.score.runs}/{ball.score.wickets} ({ball.score.overs} ov)
+                                      <span className="ball-seq-muted"> · seq {ball.seq}</span>
                                     </p>
                                   </div>
                                 </li>
@@ -678,6 +707,19 @@ export function MatchCentrePage() {
                           </ul>
                         </section>
                       ))}
+                      {filteredBalls.length > 60 && (
+                        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setShowAllBalls((prev) => !prev)}
+                          >
+                            {showAllBalls
+                              ? 'Show latest 60 deliveries'
+                              : `Show all ${filteredBalls.length} loaded deliveries`}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -871,60 +913,77 @@ export function MatchCentrePage() {
                                     </td>
                                   </tr>
                                 ) : (
-                                  scoreboard.batters.map((b) => {
-                                    const isCurrent =
-                                      scoreboard.status !== 'completed' &&
-                                      (b.batter === activeStriker ||
-                                        b.batter === activeNonStriker)
-                                    const isStrike =
-                                      scoreboard.status !== 'completed' &&
-                                      b.batter === activeStriker
-                                    return (
-                                      <tr
-                                        key={b.batter}
-                                        className={isCurrent ? 'stats-row-active' : undefined}
-                                      >
-                                        <td>
-                                          <div className="table-player-cell">
-                                            <PlayerAvatar
-                                              name={b.batter}
-                                              teamName={scoreboard.batting_team}
-                                              role="batter"
-                                              size="sm"
-                                              isActive={isCurrent}
-                                              isStriker={isStrike}
-                                            />
-                                            <div>
-                                              <strong>
-                                                {b.batter}
-                                                {isStrike && (
-                                                  <span className="strike-star" title="On strike">
-                                                    *
-                                                  </span>
-                                                )}
-                                              </strong>
-                                              <span className="table-sub">
-                                                {b.is_out
-                                                  ? (b.dismissal_type ?? 'out').replace('_', ' ')
-                                                  : isCurrent
-                                                    ? 'batting'
-                                                    : 'not out'}
-                                              </span>
+                                  <>
+                                    {scoreboard.batters.map((b) => {
+                                      const isCurrent =
+                                        scoreboard.status !== 'completed' &&
+                                        (b.batter === activeStriker ||
+                                          b.batter === activeNonStriker)
+                                      const isStrike =
+                                        scoreboard.status !== 'completed' &&
+                                        b.batter === activeStriker
+                                      return (
+                                        <tr
+                                          key={b.batter}
+                                          className={isCurrent ? 'stats-row-active' : undefined}
+                                        >
+                                          <td>
+                                            <div className="table-player-cell">
+                                              <PlayerAvatar
+                                                name={b.batter}
+                                                teamName={scoreboard.batting_team}
+                                                role="batter"
+                                                size="sm"
+                                                isActive={isCurrent}
+                                                isStriker={isStrike}
+                                              />
+                                              <div>
+                                                <strong>
+                                                  {b.batter}
+                                                  {isStrike && (
+                                                    <span className="strike-star" title="On strike">
+                                                      *
+                                                    </span>
+                                                  )}
+                                                </strong>
+                                                <span className="table-sub">
+                                                  {b.is_out
+                                                    ? (b.dismissal_type ?? 'out').replace('_', ' ')
+                                                    : isCurrent
+                                                      ? 'batting'
+                                                      : 'not out'}
+                                                </span>
+                                              </div>
                                             </div>
-                                          </div>
-                                        </td>
-                                        <td className="mono num-col">
-                                          <strong>{b.runs}</strong>
-                                        </td>
-                                        <td className="mono num-col">{b.balls_faced}</td>
-                                        <td className="mono num-col">{b.fours}</td>
-                                        <td className="mono num-col">{b.sixes}</td>
-                                        <td className="mono num-col">
-                                          {b.strike_rate.toFixed(1)}
-                                        </td>
-                                      </tr>
-                                    )
-                                  })
+                                          </td>
+                                          <td className="mono num-col">
+                                            <strong>{b.runs}</strong>
+                                          </td>
+                                          <td className="mono num-col">{b.balls_faced}</td>
+                                          <td className="mono num-col">{b.fours}</td>
+                                          <td className="mono num-col">{b.sixes}</td>
+                                          <td className="mono num-col">
+                                            {b.strike_rate.toFixed(1)}
+                                          </td>
+                                        </tr>
+                                      )
+                                    })}
+                                    <tr className="stats-total-row">
+                                      <td>
+                                        <strong>Total</strong>{' '}
+                                        <span className="table-sub mono">
+                                          ({scoreboard.wickets} wkts, {scoreboard.overs} ov, CRR{' '}
+                                          {scoreboard.run_rate.toFixed(2)})
+                                        </span>
+                                      </td>
+                                      <td className="mono num-col">
+                                        <strong>{scoreboard.runs}</strong>
+                                      </td>
+                                      <td className="mono num-col" colSpan={4}>
+                                        Extras {scoreboard.extras.total}
+                                      </td>
+                                    </tr>
+                                  </>
                                 )}
                               </tbody>
                             </table>
@@ -1011,13 +1070,15 @@ export function MatchCentrePage() {
                                   <th className="num-col">M</th>
                                   <th className="num-col">R</th>
                                   <th className="num-col">W</th>
+                                  <th className="num-col">WD</th>
+                                  <th className="num-col">NB</th>
                                   <th className="num-col">Econ</th>
                                 </tr>
                               </thead>
                               <tbody>
                                 {scoreboard.bowlers.length === 0 ? (
                                   <tr>
-                                    <td colSpan={6} className="table-empty">
+                                    <td colSpan={8} className="table-empty">
                                       No bowling figures yet.
                                     </td>
                                   </tr>
@@ -1042,16 +1103,8 @@ export function MatchCentrePage() {
                                             />
                                             <div>
                                               <strong>{bw.bowler}</strong>
-                                              {(bw.wides > 0 || bw.no_balls > 0 || isCurrent) && (
-                                                <span className="table-sub mono">
-                                                  {isCurrent ? 'active spell' : ''}
-                                                  {isCurrent && (bw.wides > 0 || bw.no_balls > 0)
-                                                    ? ' · '
-                                                    : ''}
-                                                  {bw.wides > 0 ? `${bw.wides}wd` : ''}
-                                                  {bw.wides > 0 && bw.no_balls > 0 ? ' ' : ''}
-                                                  {bw.no_balls > 0 ? `${bw.no_balls}nb` : ''}
-                                                </span>
+                                              {isCurrent && (
+                                                <span className="table-sub mono">active spell</span>
                                               )}
                                             </div>
                                           </div>
@@ -1064,6 +1117,8 @@ export function MatchCentrePage() {
                                             {bw.wickets}
                                           </strong>
                                         </td>
+                                        <td className="mono num-col">{bw.wides}</td>
+                                        <td className="mono num-col">{bw.no_balls}</td>
                                         <td className="mono num-col">{bw.economy.toFixed(2)}</td>
                                       </tr>
                                     )
@@ -1084,7 +1139,7 @@ export function MatchCentrePage() {
                                   className={`over-card${ov.wickets > 0 ? ' over-card-wicket' : ''}`}
                                 >
                                   <span className="over-card-num mono">Ov {ov.over}</span>
-                                  <span className="over-card-runs">{ov.runs}</span>
+                                  <span className="over-card-runs">{ov.runs}r</span>
                                   <span className="over-card-meta mono">
                                     {ov.wickets}W · {ov.legal_balls}/6
                                   </span>
