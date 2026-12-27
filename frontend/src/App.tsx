@@ -5,7 +5,6 @@ import { Layout } from './components/Layout'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AuthProvider } from './context/AuthContext'
 import { AdminPage } from './pages/AdminPage'
-import { FeaturePreviewPage } from './pages/FeaturePreviewPage'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
 import { MatchCentrePage } from './pages/MatchCentrePage'
@@ -48,14 +47,14 @@ export function App() {
                 <Route path="/admin" element={<AdminPage />} />
                 <Route
                   path="/predictions"
-                  element={<FeaturePreviewPage featureKey="predictions" />}
+                  element={<Navigate to="/matches/demo?tab=predict" replace />}
                 />
                 <Route
                   path="/leaderboard"
-                  element={<FeaturePreviewPage featureKey="leaderboard" />}
+                  element={<Navigate to="/matches/demo?tab=leaderboard" replace />}
                 />
-                <Route path="/chat" element={<FeaturePreviewPage featureKey="chat" />} />
-                <Route path="/ask" element={<FeaturePreviewPage featureKey="ask" />} />
+                <Route path="/chat" element={<Navigate to="/matches/demo?tab=chat" replace />} />
+                <Route path="/ask" element={<Navigate to="/matches/demo?tab=ask" replace />} />
                 <Route path="/system" element={<SystemStatusPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>

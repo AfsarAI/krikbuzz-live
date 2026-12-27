@@ -33,9 +33,9 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
 
 ---
 
-> **Current Phase — M1–M5 Merged (`main` @ `6d9836d`) + M6 AI Commentary, Grounded Ask & G2 Summary (`feat/ai-commentary-ask-match`, PR #7 pending)**
+> **Current Phase — M1–M6 & G2 Merged (`main` @ `0f0fd80`)**
 >
-> Foundation (`8cc2704`), **M1 Auth & RBAC** (`1a21354`), **M2 Scoring Engine** (`ae707c9`), **M3 Live Simulator & WS Hub** (`c191216`), **M4 Predictions & Leaderboard** (`490ee9c`), and **M5 Fan Chat, Moderation, CI & Prod Ops** (`6d9836d`, CI run `51963054168` green) are merged on `main`. This branch implements **M6 + G2**: `ai_commentary_cache`, `innings_summaries`, `ai_usage_logs` (`20261226_0006`, **`10 of 11` tables live**), provider-agnostic `LLMOrchestrator` (`groq → gemini → openrouter` + circuit breakers), bounded non-blocking `AIWorker`, 4-stage SQL-grounded *Ask the Match* (`POST /api/matches/:id/ask`), idempotent G2 3-highlight recaps (`GET /api/matches/:id/summaries`), WS `commentary`/`innings_summary` events, and `AskPanel` UI (**`201/201` Pytest, `0` warnings**).
+> Foundation (`8cc2704`), **M1 Auth & RBAC** (`1a21354`), **M2 Scoring Engine** (`ae707c9`), **M3 Live Simulator & WS Hub** (`c191216`), **M4 Predictions & Leaderboard** (`490ee9c`), **M5 Fan Chat, Moderation, CI & Prod Ops** (`6d9836d`), and **M6 Async AI Commentary, Grounded Ask & G2 Summary** (`0f0fd80`, PR #7) are all merged on `main`. Includes `ai_commentary_cache`, `innings_summaries`, `ai_usage_logs` (`20261226_0006`, **`10` tables live**), provider-agnostic `LLMOrchestrator` (`groq → gemini → openrouter` + circuit breakers), bounded non-blocking `AIWorker`, 4-stage SQL-grounded *Ask the Match* (`POST /api/matches/:id/ask`), idempotent G2 3-highlight recaps (`GET /api/matches/:id/summaries`), WS `commentary`/`innings_summary` events, and `AskPanel` UI.
 >
 > Live external LLM key verification (`GROQ_API_KEY` / `GEMINI_API_KEY`), automated Playwright CI, PWA offline cache (`B1`), Web Push (`B2`), Redis Pub/Sub (`G1`), and **public cloud deployment (`https://` / `wss://`, blocked on owner credentials)** remain pending. See [Current Project Status](#current-project-status).
 
@@ -62,15 +62,15 @@ Status distinguishes **Implemented** slices from **Planned** features not yet bu
 | # | Feature | Tier | Key Planned Behavior | Status |
 |---:|---|---|---|---|
 | 1 | **Real-time live scoreboard** | M2 / M3 | Runs, wickets, legal-ball overs (`X.Y`), CRR, target, RRR, derived strictly from persisted deliveries | Implemented & Merged (`c191216`) *(Cloud Deploy Pending)* |
-| 2 | **Ball-by-ball commentary feed** | M2 / M3 / M6(a) | Ordered delivery log with batter, bowler, extras, wickets, running score, and filter pills (`All`, `4s/6s`, `Wickets`, `Extras`) | Implemented & Merged *(AI Commentary M6a Planned)* |
+| 2 | **Ball-by-ball commentary feed** | M2 / M3 / M6(a) | Ordered delivery log with batter, bowler, extras, wickets, running score, and filter pills (`All`, `4s/6s`, `Wickets`, `Extras`) | Implemented & Merged (`0f0fd80`) *(Live LLM Key Pending)* |
 | 3 | **WebSocket-powered live updates** | M3 | Native `/ws?matchId=<id>&since=<seq>` JSON fan-out targeting `< 1s` latency across 50+ concurrent clients | Implemented & Merged *(50 WS max `29.71 ms` loopback)* |
 | 4 | **Gap-free reconnection & replay** | M3 | Persist-before-broadcast with monotonic `seq`, `since=<seq>` catch-up, FIFO chunk-drain, and client gap self-healing | Implemented & Merged *(Cloud `wss://` Pending)* |
 | 5 | **Over-run predictions** | M4 | Predict `0-5`, `6-10`, or `11+` before ball 1 (incl. `wide`/`no_ball`); `FOR SHARE` lock + `UNIQUE` constraint; atomic `10` / `3` / `0` settlement | Implemented & Merged (`490ee9c`) |
 | 6 | **Live fan leaderboard** | M4 | Deterministic SQL ranking (`points`, exact hits, adjacent hits, earliest exact timestamp, `user_id`), zero PII, optional `?cycle=` | Implemented & Merged (`490ee9c`) |
 | 7 | **Realtime fan chat** | M5 | Persistent per-match chat broadcast over WebSocket with server-enforced `5 messages / 10s` sliding-window limit (`HTTP 429` + `Retry-After`) | Implemented & Merged (`6d9836d`) |
 | 8 | **AI-powered chat moderation** | M5 | Two-layer pipeline (homoglyph-folding filter + LLM safeguard) blocking abuse with `HTTP 422` before persistence or broadcast | Merged (`6d9836d`) *(Live LLM Key Pending)* |
-| 9 | **AI-generated ball commentary** | M6(a) | One grounded line per ball generated asynchronously via bounded `asyncio.Queue` + cache — never blocks score updates | Implemented Locally *(Live LLM Key Pending)* |
-| 10 | **Grounded *Ask the Match*** | M6(b) | Four-stage SQL fact retrieval + constrained LLM phrasing + numeric verifier + explicit refusal for unsupported queries | Implemented Locally (`feat/ai-commentary-ask-match`) |
+| 9 | **AI-generated ball commentary** | M6(a) | One grounded line per ball generated asynchronously via bounded `asyncio.Queue` + cache — never blocks score updates | Implemented & Merged (`0f0fd80`) *(Live LLM Key Pending)* |
+| 10 | **Grounded *Ask the Match*** | M6(b) | Four-stage SQL fact retrieval + constrained LLM phrasing + numeric verifier + explicit refusal for unsupported queries | Implemented & Merged (`0f0fd80`) *(Live LLM Key Pending)* |
 | 11 | **Mobile-first responsive UI** | M7 | Single React PWA (`360px` mobile bottom tabs + `≥1024px` desktop grid), loading/empty/error/reconnect states, ARIA & keyboard support | Core M3–M6 Tabs Live *(PWA Offline B1 Planned)* |
 | 12 | **PWA & offline scoreboard** | Bonus (B1) | `vite-plugin-pwa` (`injectManifest`) + Workbox + IndexedDB snapshot displaying last saved score with an honest offline banner | Planned |
 | 13 | **Wicket push notifications** | Bonus (B2) | Standards-based Web Push (RFC 8030 + VAPID via `pywebpush`) with SSRF endpoint allowlist and `404`/`410` auto-pruning | Planned |
