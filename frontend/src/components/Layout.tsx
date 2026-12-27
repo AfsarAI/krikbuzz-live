@@ -1,20 +1,20 @@
 import { Home, LogIn, LogOut, Radio, UserRound } from 'lucide-react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
-const desktopNavItems = [
-  { to: '/matches/demo', label: 'Live Match', id: 'nav-match-centre' },
-  { to: '/', label: 'Home', id: 'nav-home', end: true },
-]
-
 const mobileNavItems = [
-  { to: '/', label: 'Home', icon: Home, end: true, id: 'mobile-nav-home' },
+  { to: '/', label: 'Match Hub', icon: Home, end: true, id: 'mobile-nav-home' },
   { to: '/matches/demo', label: 'Live Match', icon: Radio, end: false, id: 'mobile-nav-match' },
 ]
 
 export function Layout() {
   const { user, isAuthenticated, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isPitchView =
+    location.pathname.startsWith('/matches/') &&
+    new URLSearchParams(location.search).get('view') === 'pitch'
+  const isMatchPage = location.pathname.startsWith('/matches/') && !isPitchView
 
   const handleLogout = () => {
     logout()
@@ -39,17 +39,28 @@ export function Layout() {
           </NavLink>
 
           <nav className="desktop-nav" aria-label="Primary navigation">
-            {desktopNavItems.map((item) => (
-              <NavLink
-                key={item.to}
-                id={item.id}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-              >
-                {item.label}
-              </NavLink>
-            ))}
+            <NavLink
+              id="nav-home"
+              to="/"
+              end
+              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+            >
+              Match Hub
+            </NavLink>
+            <NavLink
+              id="nav-match-centre"
+              to="/matches/demo"
+              className={() => `nav-link${isMatchPage ? ' active' : ''}`}
+            >
+              Live Match
+            </NavLink>
+            <NavLink
+              id="nav-pitch-view"
+              to="/matches/demo?view=pitch"
+              className={() => `nav-link${isPitchView ? ' active' : ''}`}
+            >
+              Pitch View
+            </NavLink>
           </nav>
 
           <div className="header-actions">
@@ -86,10 +97,12 @@ export function Layout() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span>Krikbuzz Live · Real-time Cricket Match Centre</span>
+          <span>Krikbuzz Live · Real-time Cricket Match Centre (Demo feed is simulated)</span>
           <div className="footer-links">
+            <NavLink to="/">Match Hub</NavLink>
             <NavLink to="/matches/demo">Scorecard</NavLink>
             <NavLink to="/matches/demo?view=pitch">Pitch View</NavLink>
+            <NavLink to="/system">System</NavLink>
             <NavLink to={isAuthenticated ? '/profile' : '/login'}>
               {isAuthenticated ? 'Profile' : 'Account'}
             </NavLink>

@@ -513,3 +513,102 @@ def test_no_ball_with_byes_charges_only_one_penalty_run_to_bowler() -> None:
     assert stats.bowlers[0].no_balls == 1
     assert stats.batters[0].balls_faced == 1
     assert stats.batters[0].runs == 0
+
+
+def test_partnerships_and_current_crease_pair_derivation() -> None:
+    state = InningsState(innings_number=1, overs_per_innings=2)
+    records: list[DeliveryRecord] = []
+
+    b1 = apply_delivery(
+        state, DeliveryInput("R. Sharma", "Y. Jaiswal", "M. Starc", batter_runs=4), seq=1
+    )
+    records.append(_to_record(b1))
+    state = _advance_state(state, b1)
+
+    b2 = apply_delivery(
+        state,
+        DeliveryInput("R. Sharma", "Y. Jaiswal", "M. Starc", extras_type="wide", extra_runs=1),
+        seq=2,
+    )
+    records.append(_to_record(b2))
+    state = _advance_state(state, b2)
+
+    b3 = apply_delivery(
+        state,
+        DeliveryInput("R. Sharma", "Y. Jaiswal", "M. Starc", batter_runs=1),
+        seq=3,
+    )
+    records.append(_to_record(b3))
+    state = _advance_state(state, b3)
+
+    # After single on ball 2, Y. Jaiswal should now be on strike
+    mid_stats = compute_innings_statistics(
+        records,
+        batting_team="IND XI",
+        bowling_team="AUS XI",
+        innings_number=1,
+        overs_per_innings=2,
+    )
+    assert mid_stats.current_striker == "Y. Jaiswal"
+    assert mid_stats.current_non_striker == "R. Sharma"
+    assert mid_stats.current_bowler == "M. Starc"
+    assert len(mid_stats.partnerships) == 1
+    p1_live = mid_stats.partnerships[0]
+    assert p1_live.is_active is True
+    assert p1_live.runs == 6
+    assert p1_live.balls == 2  # wide excluded from balls faced
+    assert p1_live.batter_1_runs == 5
+    assert p1_live.batter_2_runs == 0
+    assert p1_live.extras == 1
+
+    # Wicket falls on Y. Jaiswal -> partnership 1 closes, dismissed slot is None
+    b4 = apply_delivery(
+        state,
+        DeliveryInput(
+            "Y. Jaiswal",
+            "R. Sharma",
+            "M. Starc",
+            is_wicket=True,
+            wicket_type="caught",
+            dismissed_batter="Y. Jaiswal",
+            incoming_batter="V. Kohli",
+        ),
+        seq=4,
+    )
+    records.append(_to_record(b4))
+    state = _advance_state(state, b4)
+
+    wkt_stats = compute_innings_statistics(
+        records,
+        batting_team="IND XI",
+        bowling_team="AUS XI",
+        innings_number=1,
+        overs_per_innings=2,
+    )
+    assert len(wkt_stats.partnerships) == 1
+    assert wkt_stats.partnerships[0].is_active is False
+    assert wkt_stats.partnerships[0].balls == 3
+    assert wkt_stats.current_striker is None
+    assert wkt_stats.current_non_striker == "R. Sharma"
+
+    # Incoming batter V. Kohli scores 6 -> new unbroken partnership starts
+    b5 = apply_delivery(
+        state, DeliveryInput("V. Kohli", "R. Sharma", "M. Starc", batter_runs=6), seq=5
+    )
+    records.append(_to_record(b5))
+    after_stats = compute_innings_statistics(
+        records,
+        batting_team="IND XI",
+        bowling_team="AUS XI",
+        innings_number=1,
+        overs_per_innings=2,
+    )
+    assert len(after_stats.partnerships) == 2
+    p2 = after_stats.partnerships[1]
+    assert p2.wicket_number == 2
+    assert p2.is_active is True
+    assert p2.batter_1 == "V. Kohli"
+    assert p2.runs == 6
+    assert p2.balls == 1
+    assert after_stats.current_striker == "V. Kohli"
+    assert after_stats.current_non_striker == "R. Sharma"

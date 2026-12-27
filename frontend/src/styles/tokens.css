@@ -50,7 +50,7 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Spacing & Layout */
-  --container-max: 1240px;
+  --container-max: 1680px;
   --header-height: 62px;
   --mobile-nav-height: 62px;
   --radius-sm: 6px;
