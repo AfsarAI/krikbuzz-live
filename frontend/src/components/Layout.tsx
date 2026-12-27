@@ -17,18 +17,30 @@ import { StatusPill } from './StatusPill'
 
 const desktopNavItems = [
   { to: '/matches/demo', label: 'Match Centre', id: 'nav-match-centre' },
-  { to: '/predictions', label: 'Predictions', id: 'nav-predictions' },
-  { to: '/leaderboard', label: 'Leaderboard', id: 'nav-leaderboard' },
-  { to: '/chat', label: 'Chat', id: 'nav-chat' },
-  { to: '/ask', label: 'Ask AI', id: 'nav-ask' },
+  { to: '/matches/demo?tab=predict', label: 'Predictions', id: 'nav-predictions' },
+  { to: '/matches/demo?tab=leaderboard', label: 'Leaderboard', id: 'nav-leaderboard' },
+  { to: '/matches/demo?tab=chat', label: 'Chat', id: 'nav-chat' },
+  { to: '/matches/demo?tab=ask', label: 'Ask AI', id: 'nav-ask' },
   { to: '/system', label: 'System', id: 'nav-system' },
 ]
 
 const mobileNavItems = [
   { to: '/', label: 'Home', icon: Home, end: true, id: 'mobile-nav-home' },
   { to: '/matches/demo', label: 'Match', icon: Radio, end: false, id: 'mobile-nav-match' },
-  { to: '/predictions', label: 'Predict', icon: Target, end: false, id: 'mobile-nav-predict' },
-  { to: '/chat', label: 'Chat', icon: MessageSquare, end: false, id: 'mobile-nav-chat' },
+  {
+    to: '/matches/demo?tab=predict',
+    label: 'Predict',
+    icon: Target,
+    end: false,
+    id: 'mobile-nav-predict',
+  },
+  {
+    to: '/matches/demo?tab=chat',
+    label: 'Chat',
+    icon: MessageSquare,
+    end: false,
+    id: 'mobile-nav-chat',
+  },
   { to: '/system', label: 'System', icon: Activity, end: false, id: 'mobile-nav-system' },
 ]
 
@@ -115,23 +127,23 @@ export function Layout() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span>Krikbuzz Live · M1–M6 Live Local Build (India AI Open Round 2)</span>
+          <span>Krikbuzz Live · India AI Open Round 2</span>
           <div className="footer-links">
-            <NavLink to="/ask">
+            <NavLink to="/matches/demo?tab=ask">
               <Sparkles
                 size={13}
                 style={{ verticalAlign: '-2px', marginRight: 4 }}
                 aria-hidden="true"
               />
-              Ask AI Spec
+              Ask AI
             </NavLink>
-            <NavLink to="/leaderboard">
+            <NavLink to="/matches/demo?tab=leaderboard">
               <Trophy
                 size={13}
                 style={{ verticalAlign: '-2px', marginRight: 4 }}
                 aria-hidden="true"
               />
-              Leaderboard Spec
+              Leaderboard
             </NavLink>
             <a href={backendDocsUrl} target="_blank" rel="noreferrer">
               OpenAPI Docs

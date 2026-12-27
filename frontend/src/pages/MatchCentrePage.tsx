@@ -11,7 +11,7 @@ import {
   Trophy,
   WifiOff,
 } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { fetchMatchSummaries } from '../api/ai'
 import { ApiError } from '../api/client'
 import { fetchMatchDetail, fetchMatchScoreboard } from '../api/matches'
@@ -34,6 +34,15 @@ const MATCH_TABS: Array<{ id: MatchTabId; label: string; icon: typeof Radio }> =
   { id: 'ask', label: 'Ask AI', icon: Sparkles },
   { id: 'leaderboard', label: 'Board', icon: Trophy },
 ]
+
+const MATCH_TAB_IDS = new Set<MatchTabId>(MATCH_TABS.map((t) => t.id))
+
+function parseTabParam(raw: string | null): MatchTabId {
+  if (raw && MATCH_TAB_IDS.has(raw as MatchTabId)) {
+    return raw as MatchTabId
+  }
+  return 'feed'
+}
 
 function connectionBadgeMeta(state: StreamConnectionState): {
   label: string
@@ -111,9 +120,19 @@ function describeDelivery(ball: BallEvent): string {
 
 export function MatchCentrePage() {
   const { id = 'demo' } = useParams<{ id: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { isAuthenticated } = useAuth()
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<MatchTabId>('feed')
+  const activeTab = parseTabParam(searchParams.get('tab'))
+  const setActiveTab = (tab: MatchTabId) => {
+    const next = new URLSearchParams(searchParams)
+    if (tab === 'feed') {
+      next.delete('tab')
+    } else {
+      next.set('tab', tab)
+    }
+    setSearchParams(next, { replace: true })
+  }
   const [ballFilter, setBallFilter] = useState<BallFilterId>('all')
   const [selectedInnings, setSelectedInnings] = useState<{
     matchId: string
