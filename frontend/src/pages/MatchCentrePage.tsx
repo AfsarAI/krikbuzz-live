@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   ClipboardList,
+  Compass,
   MessageSquare,
   Radio,
   RefreshCw,
@@ -18,6 +19,7 @@ import { fetchMatchDetail, fetchMatchScoreboard } from '../api/matches'
 import { AskPanel } from '../components/match/AskPanel'
 import { ChatPanel } from '../components/match/ChatPanel'
 import { LeaderboardPanel } from '../components/match/LeaderboardPanel'
+import { PitchView } from '../components/match/PitchView'
 import { PredictionsPanel } from '../components/match/PredictionsPanel'
 import { useAuth } from '../context/AuthContext'
 import { useMatchStream, type StreamConnectionState } from '../hooks/useMatchStream'
@@ -124,12 +126,24 @@ export function MatchCentrePage() {
   const { isAuthenticated } = useAuth()
   const queryClient = useQueryClient()
   const activeTab = parseTabParam(searchParams.get('tab'))
+  const viewMode: 'scorecard' | 'pitch' =
+    searchParams.get('view') === 'pitch' ? 'pitch' : 'scorecard'
   const setActiveTab = (tab: MatchTabId) => {
     const next = new URLSearchParams(searchParams)
+    next.delete('view')
     if (tab === 'feed') {
       next.delete('tab')
     } else {
       next.set('tab', tab)
+    }
+    setSearchParams(next, { replace: true })
+  }
+  const setViewMode = (mode: 'scorecard' | 'pitch') => {
+    const next = new URLSearchParams(searchParams)
+    if (mode === 'pitch') {
+      next.set('view', 'pitch')
+    } else {
+      next.delete('view')
     }
     setSearchParams(next, { replace: true })
   }
@@ -376,58 +390,150 @@ export function MatchCentrePage() {
   const runRateDisplay = activeScore ? activeScore.run_rate.toFixed(2) : '0.00'
   const targetRuns = activeScore?.target_runs ?? match.scoreboard?.target_runs ?? null
   const reqRr = activeScore?.required_run_rate ?? match.scoreboard?.required_run_rate ?? null
+  const runsScored = activeScore?.runs ?? 0
+  const runsNeeded = targetRuns !== null ? Math.max(0, targetRuns - runsScored) : null
+  const chasePct =
+    targetRuns !== null && targetRuns > 0 ? Math.min(100, Math.round((runsScored / targetRuns) * 100)) : 0
   const scoreboard = scoreboardQuery.data ?? null
+
+  // Compute current over balls (up to 6 legal + extras) and last 10 balls
+  const currentOverNum = latestBall?.over ?? 1
+  const thisOverBalls = latestBall
+    ? stream.balls
+        .filter((b) => b.cycle === latestBall.cycle && b.innings === latestBall.innings && b.over === currentOverNum)
+        .slice()
+        .reverse()
+    : []
+  const lastTenBalls = stream.balls.slice(0, 10).slice().reverse()
+
+  const miniPillClass = (ball: BallEvent): string => {
+    if (ball.is_wicket) return 'mini-pill mini-pill-wicket'
+    if (ball.extras_type !== 'none') return 'mini-pill mini-pill-extra'
+    if (ball.batter_runs === 6) return 'mini-pill mini-pill-six'
+    if (ball.batter_runs === 4) return 'mini-pill mini-pill-four'
+    return 'mini-pill'
+  }
 
   return (
     <div className="container">
-      <section className="scoreboard-banner" aria-label="Live match scoreboard">
-        <div>
-          <p className="match-label">
-            Match: <code className="mono">{match.id}</code> · Cycle {match.current_cycle} · Innings{' '}
-            {match.current_innings} · <span style={{ textTransform: 'capitalize' }}>{match.status.replace('_', ' ')}</span>
-          </p>
-          <h1 className="match-teams">{match.title}</h1>
-          <p style={{ marginTop: 8, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            <strong>{battingTeam}</strong> batting vs {bowlingTeam} · {match.overs_per_innings}-over
-            format · seq{' '}
-            <code className="mono" id="match-current-seq">
-              {Math.max(match.current_seq, stream.lastSeenSeq)}
-            </code>
-          </p>
+      <section className="broadcast-hero" aria-label="Live match scoreboard">
+        <div className="broadcast-hero-top">
+          <div>
+            <div className="broadcast-meta-row">
+              <span id="ws-status-badge" className={badge.className} role="status" aria-live="polite">
+                {stream.connectionState === 'offline' && <WifiOff size={12} aria-hidden="true" />}
+                {badge.label}
+              </span>
+              {match.is_demo && <span className="demo-chip">Simulated Demo</span>}
+              <span className="mono muted" style={{ fontSize: 12 }}>
+                Cycle {match.current_cycle} · Inn {match.current_innings} ·{' '}
+                <span style={{ textTransform: 'capitalize' }}>{match.status.replace('_', ' ')}</span>
+              </span>
+              {(stream.connectionState === 'error' ||
+                stream.connectionState === 'offline' ||
+                stream.connectionState === 'reconnecting') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={stream.reconnectNow}
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  Reconnect
+                </button>
+              )}
+            </div>
+            <h1 className="broadcast-title">{match.title}</h1>
+            <p style={{ marginTop: 6, fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+              <strong>{battingTeam}</strong> batting vs {bowlingTeam} · {match.overs_per_innings}-over format
+            </p>
+          </div>
+
+          <div className="broadcast-score-panel">
+            <div className="broadcast-score-main">
+              <span id="scoreboard-runs-wickets" className="broadcast-score-digits">
+                {scoreDisplay}
+              </span>
+              <span id="scoreboard-overs-crr" className="broadcast-score-overs">
+                {oversDisplay} ov
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div className="scoreboard-right">
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span id="ws-status-badge" className={badge.className} role="status" aria-live="polite">
-              {stream.connectionState === 'offline' && <WifiOff size={12} aria-hidden="true" />}
-              {badge.label}
-            </span>
-            {(stream.connectionState === 'error' ||
-              stream.connectionState === 'offline' ||
-              stream.connectionState === 'reconnecting') && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={stream.reconnectNow}
-              >
-                <RefreshCw size={13} aria-hidden="true" />
-                Reconnect
-              </button>
+        <div className="broadcast-kpis">
+          <div className="kpi-group">
+            <div className="kpi-item">
+              <span className="kpi-label">CRR</span>
+              <span className="kpi-value">{runRateDisplay}</span>
+            </div>
+            {targetRuns !== null && (
+              <div className="kpi-item">
+                <span className="kpi-label">Target</span>
+                <span className="kpi-value">{targetRuns}</span>
+              </div>
+            )}
+            {reqRr !== null && (
+              <div className="kpi-item">
+                <span className="kpi-label">RRR</span>
+                <span className="kpi-value">{reqRr.toFixed(2)}</span>
+              </div>
+            )}
+            <div className="kpi-item">
+              <span className="kpi-label">Seq</span>
+              <span className="kpi-value" id="match-current-seq">
+                {Math.max(match.current_seq, stream.lastSeenSeq)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {targetRuns !== null && runsNeeded !== null && (
+          <div className="chase-bar-wrap" aria-label="Chase progress">
+            <div className="chase-bar-label">
+              <span>
+                {runsNeeded === 0
+                  ? `${battingTeam} reached the target`
+                  : `${battingTeam} need ${runsNeeded} run${runsNeeded === 1 ? '' : 's'} to win`}
+              </span>
+              <span className="mono">{chasePct}%</span>
+            </div>
+            <div className="chase-bar-track">
+              <div className="chase-bar-fill" style={{ width: `${chasePct}%` }} />
+            </div>
+          </div>
+        )}
+
+        <div className="over-ribbon">
+          <div className="over-ribbon-group">
+            <span className="over-ribbon-label">Over {currentOverNum}</span>
+            {thisOverBalls.map((b) => {
+              const chip = getBallChip(b)
+              return (
+                <span key={b.seq} className={miniPillClass(b)} title={describeDelivery(b)}>
+                  {chip.label}
+                </span>
+              )
+            })}
+            {Array.from({ length: Math.max(0, 6 - thisOverBalls.filter((b) => b.is_legal).length) }).map(
+              (_, i) => (
+                <span key={`empty-${i}`} className="mini-pill mini-pill-empty" aria-hidden="true">
+                  ·
+                </span>
+              ),
             )}
           </div>
-          <div className="score-readout" style={{ marginTop: 10 }}>
-            <span id="scoreboard-runs-wickets" className="score-big">
-              {scoreDisplay}
-            </span>
-            <span id="scoreboard-overs-crr" className="score-overs">
-              ({oversDisplay} ov · CRR {runRateDisplay})
-            </span>
-          </div>
-          {targetRuns !== null && (
-            <p className="form-hint" style={{ marginTop: 6 }}>
-              Target <strong>{targetRuns}</strong>
-              {reqRr !== null ? ` · RRR ${reqRr.toFixed(2)}` : ''}
-            </p>
+          {lastTenBalls.length > 0 && (
+            <div className="over-ribbon-group">
+              <span className="over-ribbon-label">Recent</span>
+              {lastTenBalls.map((b) => {
+                const chip = getBallChip(b)
+                return (
+                  <span key={`r-${b.seq}`} className={miniPillClass(b)} title={describeDelivery(b)}>
+                    {chip.label}
+                  </span>
+                )
+              })}
+            </div>
           )}
         </div>
       </section>
@@ -446,39 +552,73 @@ export function MatchCentrePage() {
         </div>
       )}
 
-      <div className="tablist" role="tablist" aria-label="Match centre panels">
-        {MATCH_TABS.map((tab, index) => {
-          const Icon = tab.icon
-          const selected = tab.id === activeTab
-          return (
-            <button
-              key={tab.id}
-              ref={(node) => {
-                tabRefs.current[tab.id] = node
-              }}
-              id={`match-tab-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls={`match-panel-${tab.id}`}
-              tabIndex={selected ? 0 : -1}
-              className="tab-btn"
-              onClick={() => setActiveTab(tab.id)}
-              onKeyDown={(event) => handleKeyDown(event, index)}
-            >
-              <Icon size={15} aria-hidden="true" />
-              {tab.label}
-            </button>
-          )
-        })}
+      <div className="view-switch-bar">
+        <div className="view-switch" role="group" aria-label="Match view mode">
+          <button
+            id="view-switch-scorecard"
+            type="button"
+            className={`view-switch-btn${viewMode === 'scorecard' ? ' active' : ''}`}
+            aria-pressed={viewMode === 'scorecard'}
+            onClick={() => setViewMode('scorecard')}
+          >
+            <ClipboardList size={15} aria-hidden="true" />
+            Scorecard
+          </button>
+          <button
+            id="view-switch-pitch"
+            type="button"
+            className={`view-switch-btn${viewMode === 'pitch' ? ' active' : ''}`}
+            aria-pressed={viewMode === 'pitch'}
+            onClick={() => setViewMode('pitch')}
+          >
+            <Compass size={15} aria-hidden="true" />
+            Pitch View
+          </button>
+        </div>
       </div>
 
-      <section
-        id={`match-panel-${activeTab}`}
-        role="tabpanel"
-        aria-labelledby={`match-tab-${activeTab}`}
-        className="tabpanel surface"
-      >
+      {viewMode === 'pitch' ? (
+        <PitchView
+          balls={stream.balls}
+          battingTeam={battingTeam}
+          bowlingTeam={bowlingTeam}
+          describeDelivery={describeDelivery}
+        />
+      ) : (
+        <>
+          <div className="tablist" role="tablist" aria-label="Match centre panels">
+            {MATCH_TABS.map((tab, index) => {
+              const Icon = tab.icon
+              const selected = tab.id === activeTab
+              return (
+                <button
+                  key={tab.id}
+                  ref={(node) => {
+                    tabRefs.current[tab.id] = node
+                  }}
+                  id={`match-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`match-panel-${tab.id}`}
+                  tabIndex={selected ? 0 : -1}
+                  className="tab-btn"
+                  onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={(event) => handleKeyDown(event, index)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <section
+            id={`match-panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`match-tab-${activeTab}`}
+            className="tabpanel surface"
+          >
         {activeTab === 'feed' && (
           <div className="feed-panel">
             <div className="filter-row" role="group" aria-label="Filter deliveries">
@@ -814,7 +954,9 @@ export function MatchCentrePage() {
         )}
 
         {activeTab === 'ask' && <AskPanel match={match} />}
-      </section>
+          </section>
+        </>
+      )}
     </div>
   )
 }
