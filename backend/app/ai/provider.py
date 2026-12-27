@@ -184,7 +184,7 @@ class _OpenAICompatAdapter:
 
             try:
                 data = res.json()
-                text = str(data["choices"][0]["message"]["content"]).strip()
+                raw_content = data["choices"][0]["message"].get("content")
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 raise LLMProviderError(
                     f"{self.name} returned malformed payload",
@@ -192,12 +192,13 @@ class _OpenAICompatAdapter:
                     provider=self.name,
                 ) from exc
 
-            if not text:
+            if not isinstance(raw_content, str) or not raw_content.strip():
                 raise LLMProviderError(
                     f"{self.name} returned empty content",
                     status="error",
                     provider=self.name,
                 )
+            text = raw_content.strip()
             usage = data.get("usage") if isinstance(data, dict) else None
             prompt_tokens = (
                 int(usage["prompt_tokens"])
@@ -304,7 +305,7 @@ class _GeminiAdapter:
 
             try:
                 data = res.json()
-                text = str(data["candidates"][0]["content"]["parts"][0]["text"]).strip()
+                raw_text = data["candidates"][0]["content"]["parts"][0].get("text")
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 raise LLMProviderError(
                     "gemini returned malformed payload",
@@ -312,12 +313,13 @@ class _GeminiAdapter:
                     provider=self.name,
                 ) from exc
 
-            if not text:
+            if not isinstance(raw_text, str) or not raw_text.strip():
                 raise LLMProviderError(
                     "gemini returned empty content",
                     status="error",
                     provider=self.name,
                 )
+            text = raw_text.strip()
             meta = data.get("usageMetadata") if isinstance(data, dict) else None
             prompt_tokens = (
                 int(meta["promptTokenCount"])

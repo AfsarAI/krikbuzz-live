@@ -485,7 +485,13 @@ async def generate_and_persist_commentary(
         if llm_res is not None:
             raw_line = " ".join(llm_res.text.splitlines()).strip().strip('"')
             rendered = fill_commentary_placeholders(raw_line, fact)
-            if raw_line and len(rendered) <= 220 and verify_commentary_numbers(rendered, fact):
+            if (
+                raw_line
+                and len(rendered) >= 8
+                and raw_line.lower() not in {"none", "null", "n/a"}
+                and len(rendered) <= 220
+                and verify_commentary_numbers(rendered, fact)
+            ):
                 text = rendered
                 comm_status = "ready"
                 comm_source = "llm"

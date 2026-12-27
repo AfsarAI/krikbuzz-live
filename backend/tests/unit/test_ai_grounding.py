@@ -376,3 +376,35 @@ async def test_llm_orchestrator_failover_and_circuit_breaker() -> None:
         assert calls == ["generativelanguage.googleapis.com"]
     finally:
         await orch.aclose()
+
+
+@pytest.mark.asyncio
+async def test_llm_orchestrator_rejects_null_content_instead_of_stringifying_none() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "openrouter.ai" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": None, "reasoning": "cut off"}}]},
+            )
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": None}]}}]},
+        )
+
+    orch = LLMOrchestrator(
+        openrouter_api_key="test-or-never-real",
+        gemini_api_key="test-gemini-never-real",
+        provider_order=("openrouter", "gemini"),
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        res = await orch.generate_text(
+            system_prompt="s",
+            user_prompt="u",
+            max_tokens=64,
+            temperature=0.0,
+            timeout_seconds=2.0,
+        )
+        assert res is None
+    finally:
+        await orch.aclose()

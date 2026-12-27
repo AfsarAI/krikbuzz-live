@@ -33,16 +33,19 @@ A real-time, mobile-first cricket match centre powered by WebSockets and AI, eng
 
 ---
 
-> **Current Phase — Live on Azure (`https://krikbuzz-live-api.eastasia.cloudapp.azure.com`) · M1–M7 & G2 Running**
+> **Current Phase — Live on Custom Domain (`https://krikbuzz-live.afsarai.xyz`) · M1–M7 & G2 Running**
 >
-> Foundation (`8cc2704`), **M1 Auth & RBAC** (`1a21354`), **M2 Scoring Engine** (`ae707c9`), **M3 Live Simulator & WS Hub** (`c191216`), **M4 Predictions & Leaderboard** (`490ee9c`), **M5 Fan Chat, Moderation, CI & Prod Ops** (`6d9836d`), **M6 Async AI Commentary, Grounded Ask & G2 Summary** (`0f0fd80`), and **Live Match Centre Tab Routing** (`31dd130`, PR #8) are all merged on `main`.
+> Foundation (`8cc2704`), **M1 Auth & RBAC** (`1a21354`), **M2 Scoring Engine** (`ae707c9`), **M3 Live Simulator & WS Hub** (`c191216`), **M4 Predictions & Leaderboard** (`490ee9c`), **M5 Fan Chat, Moderation, CI & Prod Ops** (`6d9836d`), **M6 Async AI Commentary, Grounded Ask & G2 Summary** (`0f0fd80`), **Live Match Centre Tab Routing** (`31dd130`, PR #8), **Floodlit Stadium Redesign & Pitch View** (`f5a2468`, PR #10), and **Wide Broadcast Match Centre, Team Split Header, Match Hub & Partnerships** (`ff08a34`, PR #11) are all merged on `main`.
 >
-> **Live Production Deployment (Azure for Students, `eastasia`, `Standard_B2als_v2`):**
-> - **URL (SPA + API + WSS, zero-CORS same-origin):** https://krikbuzz-live-api.eastasia.cloudapp.azure.com
-> - **Health / Readiness:** `/api/health` (`200`), `/api/health/ready` (`200`, PostgreSQL `3.09 ms`, Alembic `20261226_0006`, simulator `leader`)
-> - **Verified 50-client WSS + 10 mid-run reconnects via Caddy TLS:** `50/50` exact match, `0` duplicates, `0` missing events, `p50=19.15 ms`, `p95=32.45 ms`, `p99=35.72 ms`, `max=36.03 ms`
+> **Live Production Deployment (Azure for Students, `eastasia`, `Standard_B2als_v2`, dual-host Caddy 2):**
+> - **Primary Custom Domain (SPA + API + WSS, zero-CORS same-origin):** https://krikbuzz-live.afsarai.xyz *(Let's Encrypt cert `YE2`, valid until Mar 27 2027)*
+> - **Azure Fallback Hostname:** https://krikbuzz-live-api.eastasia.cloudapp.azure.com *(same Caddy container & DB)*
+> - **DNS Status:** `krikbuzz-live.afsarai.xyz` → `CNAME krikbuzz-live-api.eastasia.cloudapp.azure.com` → `20.205.127.183` (no parking wildcard; currently delegated to `ns-uk/usa/canada.topdns.com`). Cloudflare Free zone `afsarai.xyz` is cleaned & identically configured (DNS-only CNAME, TTL Auto; assigned NS `kellen.ns.cloudflare.com`, `nicole.ns.cloudflare.com`).
+> - **Health / Readiness:** `/api/health` (`200`), `/api/health/ready` (`200`, PostgreSQL `1.9–2.6 ms`, Alembic `20261226_0006`, simulator `leader`)
+> - **Verified 50-client WSS + 10 mid-run reconnects on `https://krikbuzz-live.afsarai.xyz`:** `50/50` exact match, `0` duplicates, `0` missing events, `0` errors, `p50=20.35 ms`, `p95=33.64 ms`, `p99=36.23 ms`, `max=36.52 ms`
+> - **LLM Providers on Azure `eastasia`:** OpenRouter (`recursive/flint-v1.1:free`) verified live `source: "llm"` for *Ask the Match* (Groq & Gemini keys are valid locally but geo-restricted from Hong Kong egress; commentary uses non-blocking template fallback cleanly when free model latency exceeds the 4s budget).
 > - **Backups & Budget:** Daily `backup_db.sh` cron (`03:15 UTC`, 7-day retention) with verified `pg_restore` round-trip; `krikbuzz-live-budget-80` (\$80/mo alert at 50% & 80%).
-> - **Optional remaining:** Live external LLM API keys (`GROQ_API_KEY` / `GEMINI_API_KEY`), automated Playwright CI, Redis Pub/Sub (`G1`), PWA offline cache (`B1`), and Web Push (`B2`). See [Current Project Status](#current-project-status).
+> - **Optional remaining:** Automated Playwright CI, Redis Pub/Sub (`G1`), PWA offline cache (`B1`), and Web Push (`B2`). See [Current Project Status](#current-project-status).
 
 ---
 
