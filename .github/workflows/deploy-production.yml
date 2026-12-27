@@ -1,0 +1,150 @@
+name: Deploy Production
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_backend:
+        description: "Force backend image rebuild and restart even if backend/ unchanged"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, Deploy to Azure & Verify
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    steps:
+      - name: Determine exact tested commit SHA
+        id: meta
+        env:
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          TARGET_SHA="${EVENT_SHA:-$DISPATCH_SHA}"
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${TARGET_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "Deploying commit: $TARGET_SHA"
+
+      - name: Check required deployment secrets
+        id: secrets
+        env:
+          AZURE_VM_HOST: ${{ secrets.AZURE_VM_HOST }}
+          AZURE_VM_USER: ${{ secrets.AZURE_VM_USER }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          missing=()
+          [[ -z "$AZURE_VM_HOST" ]] && missing+=("AZURE_VM_HOST")
+          [[ -z "$AZURE_VM_USER" ]] && missing+=("AZURE_VM_USER")
+          [[ -z "$AZURE_SSH_KEY" ]] && missing+=("AZURE_SSH_KEY")
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            echo "::error::Missing required GitHub production secrets: ${missing[*]}"
+            echo "Configure them under Settings -> Environments -> production (or Repository Secrets)."
+            echo "Also note Azure NSG Allow-SSH-Owner restricts port 22; see docs/09-deployment-and-infrastructure.md."
+            exit 1
+          fi
+
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build and validate frontend artifact
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          test -s dist/index.html
+          tar -C dist -czf /tmp/frontend_dist.tar.gz .
+
+      - name: Configure SSH client (pinned host key when provided)
+        env:
+          AZURE_VM_HOST: ${{ secrets.AZURE_VM_HOST }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+          AZURE_SSH_KNOWN_HOSTS: ${{ secrets.AZURE_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$AZURE_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [[ -n "$AZURE_SSH_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$AZURE_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -H "$AZURE_VM_HOST" >> ~/.ssh/known_hosts
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload release bundle & execute atomic deploy with rollback
+        env:
+          AZURE_VM_HOST: ${{ secrets.AZURE_VM_HOST }}
+          AZURE_VM_USER: ${{ secrets.AZURE_VM_USER }}
+          DEPLOY_SHA: ${{ steps.meta.outputs.sha }}
+          FORCE_BACKEND: ${{ inputs.force_backend || false }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=15)
+
+          PREV_SHA="$(ssh "${SSH_OPTS[@]}" "$AZURE_VM_USER@$AZURE_VM_HOST" 'cat /opt/krikbuzz-live/DEPLOYED_COMMIT 2>/dev/null || echo unknown')"
+          echo "Previous deployed commit: $PREV_SHA"
+
+          BACKEND_CHANGED="true"
+          CADDY_CHANGED="false"
+          if [[ "$FORCE_BACKEND" != "true" && "$PREV_SHA" != "unknown" ]] && git cat-file -e "${PREV_SHA}^{commit}" 2>/dev/null; then
+            CHANGED_FILES="$(git diff --name-only "$PREV_SHA" "$DEPLOY_SHA")"
+            echo "Changed files between $PREV_SHA and $DEPLOY_SHA:"
+            echo "$CHANGED_FILES"
+            if echo "$CHANGED_FILES" | grep -qE '^(backend/|docker-compose\.prod\.yml$)'; then
+              BACKEND_CHANGED="true"
+            else
+              BACKEND_CHANGED="false"
+            fi
+            if echo "$CHANGED_FILES" | grep -qE '^deploy/Caddyfile\.azure$'; then
+              CADDY_CHANGED="true"
+            fi
+          fi
+          echo "Computed flags: backend_changed=$BACKEND_CHANGED caddy_changed=$CADDY_CHANGED"
+
+          # Upload frontend artifact and updated ops scripts (back up live Caddyfile first)
+          scp "${SSH_OPTS[@]}" /tmp/frontend_dist.tar.gz "$AZURE_VM_USER@$AZURE_VM_HOST:/tmp/frontend_dist_${DEPLOY_SHA:0:7}.tar.gz"
+          ssh "${SSH_OPTS[@]}" "$AZURE_VM_USER@$AZURE_VM_HOST" 'cp -a /opt/krikbuzz-live/deploy/Caddyfile.azure /opt/krikbuzz-live/deploy/Caddyfile.azure.bak 2>/dev/null || true'
+          scp "${SSH_OPTS[@]}" deploy/Caddyfile.azure deploy/docker-compose.azure.yml deploy/deploy_production.sh deploy/smoke_test.py "$AZURE_VM_USER@$AZURE_VM_HOST:/opt/krikbuzz-live/deploy/"
+          ssh "${SSH_OPTS[@]}" "$AZURE_VM_USER@$AZURE_VM_HOST" 'chmod +x /opt/krikbuzz-live/deploy/deploy_production.sh'
+
+          # Only sync backend sources when backend changed (never touches DB or running API until ready)
+          if [[ "$BACKEND_CHANGED" == "true" ]]; then
+            tar -C backend -czf /tmp/backend_src.tar.gz --exclude='.venv' --exclude='__pycache__' --exclude='tests' app alembic alembic.ini pyproject.toml uv.lock Dockerfile scripts
+            scp "${SSH_OPTS[@]}" /tmp/backend_src.tar.gz "$AZURE_VM_USER@$AZURE_VM_HOST:/tmp/backend_src_${DEPLOY_SHA:0:7}.tar.gz"
+            ssh "${SSH_OPTS[@]}" "$AZURE_VM_USER@$AZURE_VM_HOST" "tar -xzf /tmp/backend_src_${DEPLOY_SHA:0:7}.tar.gz -C /opt/krikbuzz-live/backend && rm -f /tmp/backend_src_${DEPLOY_SHA:0:7}.tar.gz"
+          fi
+
+          # Execute atomic deploy (auto-rolls back on any health or smoke failure)
+          ssh "${SSH_OPTS[@]}" "$AZURE_VM_USER@$AZURE_VM_HOST" \
+            "bash /opt/krikbuzz-live/deploy/deploy_production.sh --sha '$DEPLOY_SHA' --frontend-tar '/tmp/frontend_dist_${DEPLOY_SHA:0:7}.tar.gz' --backend-changed '$BACKEND_CHANGED' --caddy-changed '$CADDY_CHANGED'"
+          ssh "${SSH_OPTS[@]}" "$AZURE_VM_USER@$AZURE_VM_HOST" "rm -f /tmp/frontend_dist_${DEPLOY_SHA:0:7}.tar.gz"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key /tmp/frontend_dist.tar.gz /tmp/backend_src.tar.gz
