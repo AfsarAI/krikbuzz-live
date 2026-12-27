@@ -26,6 +26,7 @@ from app.matches.schemas import (
     MatchScoreboardSummary,
     MatchSummaryResponse,
     OverSummaryResponse,
+    PartnershipStatsResponse,
     ScoreboardDetailResponse,
 )
 from app.matches.scoring import (
@@ -47,6 +48,7 @@ from app.predictions.service import (
     void_cycle_predictions_in_tx,
     void_future_innings_predictions_in_tx,
 )
+from app.simulator.roster import DEFAULT_SQUADS
 
 
 @dataclass(frozen=True, slots=True)
@@ -899,4 +901,48 @@ async def get_scoreboard_detail(
             for fw in stats.fall_of_wickets
         ],
         innings_overview=[_build_innings_overview(row) for row in cycle_innings],
+        partnerships=[
+            PartnershipStatsResponse(
+                wicket_number=p.wicket_number,
+                batter_1=p.batter_1,
+                batter_2=p.batter_2,
+                runs=p.runs,
+                balls=p.balls,
+                batter_1_runs=p.batter_1_runs,
+                batter_2_runs=p.batter_2_runs,
+                extras=p.extras,
+                is_active=p.is_active,
+            )
+            for p in stats.partnerships
+        ],
+        current_partnership=next(
+            (
+                PartnershipStatsResponse(
+                    wicket_number=p.wicket_number,
+                    batter_1=p.batter_1,
+                    batter_2=p.batter_2,
+                    runs=p.runs,
+                    balls=p.balls,
+                    batter_1_runs=p.batter_1_runs,
+                    batter_2_runs=p.batter_2_runs,
+                    extras=p.extras,
+                    is_active=p.is_active,
+                )
+                for p in stats.partnerships
+                if p.is_active
+            ),
+            None,
+        ),
+        current_striker=stats.current_striker,
+        current_non_striker=stats.current_non_striker,
+        current_bowler=stats.current_bowler,
+        yet_to_bat=(
+            [
+                player
+                for player in DEFAULT_SQUADS[selected_innings.batting_team].batters
+                if player not in {b.batter for b in stats.batters}
+            ]
+            if match.is_demo and selected_innings.batting_team in DEFAULT_SQUADS
+            else []
+        ),
     )

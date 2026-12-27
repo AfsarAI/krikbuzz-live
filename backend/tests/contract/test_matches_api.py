@@ -151,6 +151,12 @@ async def test_matches_balls_since_and_scoreboard_contract() -> None:
             assert board["overs_summary"][1]["runs"] == 1
             assert board["overs_summary"][1]["is_complete"] is False
             assert board["fall_of_wickets"][0]["batter"] == "V. Kohli"
+            assert board["yet_to_bat"] == []  # non-demo match never fabricates squad names
+            assert len(board["partnerships"]) == 2
+            assert board["partnerships"][0]["is_active"] is False
+            assert board["partnerships"][1]["is_active"] is True
+            assert board["current_partnership"]["wicket_number"] == 2
+            assert board["current_bowler"] == "P. Cummins"
 
             # 6. Simulate retention pruning -> history_truncated=True
             async with app.state.db.session_factory() as session:

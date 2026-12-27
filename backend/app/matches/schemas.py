@@ -191,6 +191,20 @@ class FallOfWicketResponse(BaseModel):
     seq: int
 
 
+class PartnershipStatsResponse(BaseModel):
+    """Batting partnership summary derived strictly from persisted deliveries."""
+
+    wicket_number: int
+    batter_1: str
+    batter_2: str
+    runs: int
+    balls: int
+    batter_1_runs: int
+    batter_2_runs: int
+    extras: int
+    is_active: bool
+
+
 class ScoreboardDetailResponse(BaseModel):
     """Additive full scoreboard derived strictly from persisted deliveries."""
 
@@ -213,3 +227,9 @@ class ScoreboardDetailResponse(BaseModel):
     overs_summary: list[OverSummaryResponse]
     fall_of_wickets: list[FallOfWicketResponse]
     innings_overview: list[InningsOverview]
+    partnerships: list[PartnershipStatsResponse] = Field(default_factory=list)
+    current_partnership: PartnershipStatsResponse | None = None
+    current_striker: str | None = None
+    current_non_striker: str | None = None
+    current_bowler: str | None = None
+    yet_to_bat: list[str] = Field(default_factory=list)

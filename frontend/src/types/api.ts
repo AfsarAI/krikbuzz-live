@@ -234,6 +234,18 @@ export interface FallOfWicket {
   seq: number
 }
 
+export interface PartnershipStats {
+  wicket_number: number
+  batter_1: string
+  batter_2: string
+  runs: number
+  balls: number
+  batter_1_runs: number
+  batter_2_runs: number
+  extras: number
+  is_active: boolean
+}
+
 export interface ScoreboardDetailResponse {
   match_id: string
   cycle: number
@@ -254,6 +266,12 @@ export interface ScoreboardDetailResponse {
   overs_summary: OverSummary[]
   fall_of_wickets: FallOfWicket[]
   innings_overview: InningsOverview[]
+  partnerships?: PartnershipStats[]
+  current_partnership?: PartnershipStats | null
+  current_striker?: string | null
+  current_non_striker?: string | null
+  current_bowler?: string | null
+  yet_to_bat?: string[]
 }
 
 export type SimulateAction = 'step' | 'start' | 'pause' | 'resume' | 'speed' | 'reset'

@@ -242,6 +242,21 @@ class FallOfWicket:
 
 
 @dataclass(frozen=True, slots=True)
+class PartnershipStats:
+    """Runs and balls accumulated by a batting pair between wickets."""
+
+    wicket_number: int
+    batter_1: str
+    batter_2: str
+    runs: int
+    balls: int
+    batter_1_runs: int
+    batter_2_runs: int
+    extras: int
+    is_active: bool
+
+
+@dataclass(frozen=True, slots=True)
 class InningsStatistics:
     """Complete derived statistics for an innings."""
 
@@ -250,6 +265,10 @@ class InningsStatistics:
     bowlers: tuple[BowlerStats, ...]
     overs_summary: tuple[OverSummary, ...]
     fall_of_wickets: tuple[FallOfWicket, ...]
+    partnerships: tuple[PartnershipStats, ...] = ()
+    current_striker: str | None = None
+    current_non_striker: str | None = None
+    current_bowler: str | None = None
 
 
 def is_legal_delivery(extras_type: str) -> bool:
@@ -569,6 +588,15 @@ def compute_innings_statistics(
 
     over_acc: dict[int, dict[str, int]] = {}
     fall_of_wickets: list[FallOfWicket] = []
+    partnerships: list[PartnershipStats] = []
+    p_wicket_num = 1
+    p_b1: str | None = None
+    p_b2: str | None = None
+    p_runs = 0
+    p_balls = 0
+    p_b1_runs = 0
+    p_b2_runs = 0
+    p_extras = 0
 
     def _ensure_batter(name: str) -> dict[str, object]:
         if name not in batter_acc:
@@ -624,6 +652,18 @@ def compute_innings_statistics(
             elif ball.batter_runs == 6:
                 b_entry["sixes"] = int(b_entry["sixes"]) + 1
 
+        if p_b1 is None or p_b2 is None:
+            p_b1 = ball.batter
+            p_b2 = ball.non_striker
+        p_runs += ball.total_runs
+        p_extras += ball.extra_runs
+        if ball.extras_type != "wide":
+            p_balls += 1
+        if ball.batter == p_b1:
+            p_b1_runs += ball.batter_runs
+        elif ball.batter == p_b2:
+            p_b2_runs += ball.batter_runs
+
         if ball.is_wicket and ball.dismissed_batter is not None:
             dismissed_entry = _ensure_batter(ball.dismissed_batter)
             dismissed_entry["is_out"] = True
@@ -638,6 +678,27 @@ def compute_innings_statistics(
                     seq=ball.seq,
                 )
             )
+            partnerships.append(
+                PartnershipStats(
+                    wicket_number=p_wicket_num,
+                    batter_1=p_b1,
+                    batter_2=p_b2,
+                    runs=p_runs,
+                    balls=p_balls,
+                    batter_1_runs=p_b1_runs,
+                    batter_2_runs=p_b2_runs,
+                    extras=p_extras,
+                    is_active=False,
+                )
+            )
+            p_wicket_num += 1
+            p_b1 = None
+            p_b2 = None
+            p_runs = 0
+            p_balls = 0
+            p_b1_runs = 0
+            p_b2_runs = 0
+            p_extras = 0
 
         conceded = _bowler_runs_for_delivery(
             batter_runs=ball.batter_runs,
@@ -773,10 +834,62 @@ def compute_innings_statistics(
         ),
     )
 
+    if p_b1 is not None and p_b2 is not None:
+        partnerships.append(
+            PartnershipStats(
+                wicket_number=p_wicket_num,
+                batter_1=p_b1,
+                batter_2=p_b2,
+                runs=p_runs,
+                balls=p_balls,
+                batter_1_runs=p_b1_runs,
+                batter_2_runs=p_b2_runs,
+                extras=p_extras,
+                is_active=(status != "completed" and wickets < MAX_WICKETS),
+            )
+        )
+
+    current_striker: str | None = None
+    current_non_striker: str | None = None
+    current_bowler: str | None = None
+    if status != "completed" and ordered:
+        last = ordered[-1]
+        current_striker = last.batter
+        current_non_striker = last.non_striker
+        extras_lit: ExtrasType = (
+            last.extras_type  # type: ignore[assignment]
+            if last.extras_type in VALID_EXTRAS_TYPES
+            else "none"
+        )
+        crossed = _infer_runs_crossed(
+            DeliveryInput(
+                batter=last.batter,
+                non_striker=last.non_striker,
+                bowler=last.bowler,
+                batter_runs=last.batter_runs,
+                extra_runs=last.extra_runs,
+                extras_type=extras_lit,
+            )
+        )
+        if not (last.is_wicket and last.wicket_type == "caught") and (crossed % 2) == 1:
+            current_striker, current_non_striker = current_non_striker, current_striker
+        if last.is_wicket and last.dismissed_batter is not None:
+            if current_striker == last.dismissed_batter:
+                current_striker = None
+            elif current_non_striker == last.dismissed_batter:
+                current_non_striker = None
+        if last.is_legal and last.legal_ball_number == BALLS_PER_OVER:
+            current_striker, current_non_striker = current_non_striker, current_striker
+        current_bowler = last.bowler
+
     return InningsStatistics(
         scoreboard=scoreboard,
         batters=batters,
         bowlers=bowlers,
         overs_summary=overs_summary,
         fall_of_wickets=tuple(fall_of_wickets),
+        partnerships=tuple(partnerships),
+        current_striker=current_striker,
+        current_non_striker=current_non_striker,
+        current_bowler=current_bowler,
     )
